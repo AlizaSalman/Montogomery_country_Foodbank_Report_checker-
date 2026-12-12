@@ -325,14 +325,15 @@
       p.days.add(v.visit_date);
       if (v.home_zip) { const z = p.zips[v.home_zip] ??= { n: 0, last: '' }; z.n++; if (v.visit_date > z.last) z.last = v.visit_date; }
     }
-    const zip = {};
+    const zip = {}, byDays = {}; // byDays[3] = people who visited on 3 different days
+    for (const p of people.values()) byDays[p.days.size] = (byDays[p.days.size] || 0) + 1;
     for (const p of people.values()) {
       const best = Object.entries(p.zips).sort((a, b) => b[1].n - a[1].n || (b[1].last > a[1].last ? 1 : -1))[0];
       if (!best) { noZip++; continue; }
       const z = zip[best[0]] ??= { people: 0, days: 0, frequent: 0 };
       z.people++; z.days += p.days.size; if (p.days.size >= SET.frequentDays) z.frequent++;
     }
-    return { month, people: people.size, records, anonymous, noZip, doubles, zip };
+    return { month, people: people.size, records, anonymous, noZip, doubles, zip, byDays };
   }
 
   // Three plain signals, each turned into a place in line (0 to 100), then averaged.

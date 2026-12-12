@@ -179,6 +179,7 @@
       return `<h2>Montgomery County ZIP codes that stand out for need</h2><p>We line up the county’s ${a.rows.length} ZIP codes on each ticked signal, from lowest to highest, and average their places. Untick a signal to see how the order changes.</p>
       <div class="three">${top.map(r => `<div><b>${esc(r.zip)}</b>${esc(r.town)}<p>${[`${fmt(r.served)} people served`, r.often && `${r.often.toFixed(1)} visit days each`, r.sites != null && (r.sites ? plural(r.sites, 'partner site') : 'no partner site')].filter(Boolean).join(', ')}</p></div>`).join('')}</div>
       ${compare(a)}
+      ${charts(a)}
       <h2>All ${a.rows.length} ZIP codes</h2>
       <div class="zips"><div class="h">ZIP code</div>${S.map(k => `<div class="h"><label title="${E.SIGNALS[k].help}"><input type="checkbox" id="s-${k}" data-signal="${k}" ${signals.includes(k) ? 'checked' : ''}>${E.SIGNALS[k].label}</label></div>`).join('')}<div class="h u">Different people</div>
       ${a.rows.map(r => `<div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div>${S.map(k => `<div class="mb">${r.sites === 0 && k === 'perSite' ? '' : `<i style="width:${(60 * (r[k] || 0) / max[k]).toFixed(1)}%"></i>`}<span>${r.small && k !== 'served' ? 'under ' + E.SET.smallCell : show[k](r)}</span></div>`).join('')}<div class="u">${r.small ? 'under ' + E.SET.smallCell : r.unique == null ? (a.now ? 'no visits' : 'none') : fmt(r.unique)}</div>`).join('')}</div>
@@ -232,6 +233,59 @@
     return `<section class="compare"><h2>Compare ZIP codes</h2><div class="bar">${[0, 1, 2].map(select).join('')}</div>${chosen.length ? `<div class="scroll"><table><thead><tr><th></th>${chosen.map(z => `<th class="num">${esc(z)}<br>${esc(row(z).town)}</th>`).join('')}</tr></thead><tbody>${lines.map(([label, get]) => `<tr><td>${label}</td>${chosen.map(z => `<td class="num">${get(z)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="dim">Pick a ZIP code to see its numbers.</p>'}
       <p class="dim" style="margin-top:8px">To compare months, drop in both months’ report and ZIP code files together.</p></section>`;
   }
+  /* ---------- charts. Hover any mark for its number; every number is also written out ---------- */
+  const HUES = ['#2a78d6', '#eb6834', '#1baf7a']; // checked for color-blind viewers on white
+  const svg = (w, h, label, body) => `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}">${body}</svg>`;
+  const txt = (x, y, t, anchor = 'middle', cls = '') => `<text x="${x}" y="${y}" text-anchor="${anchor}" class="${cls}">${esc(t)}</text>`;
+
+  // Trend: one line per picked ZIP code.
+  function lineChart(a) {
+    const zips = [...new Set(picked.filter(z => a.rows.some(r => r.zip === z)))], series = zips.map(z => ({ z, v: a.rows.find(r => r.zip === z).trend }));
+    if (a.trend.length < 2) return '<p class="dim">A trend needs visits from at least two months.</p>';
+    if (!series.length) return '<p class="dim">Pick a ZIP code above to see its trend.</p>';
+    const max = Math.ceil(Math.max(...series.flatMap(s => s.v.filter(v => v != null)), 10) * 1.15 / 10) * 10;
+    const x = i => 44 + i * 248 / (a.trend.length - 1), y = v => 190 - 170 * v / max;
+    let out = [0, max / 2, max].map(v => `<line class="grid" x1="36" x2="300" y1="${y(v)}" y2="${y(v)}"/>${txt(30, y(v) + 4, fmt(v), 'end', 'dim')}`).join('');
+    out += a.trend.map((m, i) => txt(x(i), 212, monthName(m).slice(0, 3), 'middle', 'dim')).join('');
+    const ends = series.map((s, k) => ({ k, v: s.v.at(-1) })).filter(e => e.v != null).map(e => ({ ...e, y: y(e.v) })).sort((p, q) => p.y - q.y);
+    ends.forEach((e, i) => { if (i && e.y - ends[i - 1].y < 15) e.y = ends[i - 1].y + 15; });
+    series.forEach((s, k) => {
+      let d = '', pen = 'M'; s.v.forEach((v, i) => { if (v == null) pen = 'M'; else { d += `${pen}${x(i)} ${y(v)}`; pen = 'L'; } });
+      out += `<path d="${d}" fill="none" stroke="${HUES[k]}" stroke-width="2"/>` + s.v.map((v, i) => v == null ? '' : `<circle cx="${x(i)}" cy="${y(v)}" r="5" fill="${HUES[k]}" stroke="#fff" stroke-width="2"><title>${esc(s.z)}, ${monthName(a.trend[i])}: ${fmt(v)} people</title></circle>`).join('');
+    });
+    out += ends.map(e => txt(304, e.y + 4, fmt(e.v), 'start')).join('');
+    return svg(340, 220, `Different people per month for ZIP codes ${zips.join(', ')}`, out) + `<p class="legend">${series.map((s, k) => `<span><i style="background:${HUES[k]}"></i>${esc(s.z)}</span>`).join('')}</p>`;
+  }
+
+  // Histogram: how many days each person visited. Small groups at the long end are pooled so nobody can be picked out.
+  function histogram(now) {
+    const top = 6, bins = Array.from({ length: top }, (_, i) => ({ from: i + 1, n: 0 }));
+    for (const [days, n] of Object.entries(now.byDays)) bins[Math.min(+days, top) - 1].n += n;
+    while (bins.length > 1 && bins.at(-1).n < E.SET.smallCell) { const last = bins.pop(); bins.at(-1).n += last.n; bins.at(-1).pooled = true; }
+    if (bins.at(-1).from === top) bins.at(-1).pooled = true;
+    const max = Math.max(...bins.map(b => b.n), 1), w = 300 / bins.length;
+    return svg(340, 220, `People by number of visit days in ${monthName(now.month)}`, bins.map((b, i) => {
+      const h = 160 * b.n / max, left = 20 + i * w, name = `${b.from}${b.pooled ? '+' : ''}`, n = b.n < E.SET.smallCell ? `<${E.SET.smallCell}` : fmt(b.n);
+      return `<rect x="${left + 1}" y="${190 - h}" width="${w - 2}" height="${h}" fill="${HUES[0]}"><title>${name} visit days: ${n} people</title></rect>${txt(left + w / 2, 184 - h, n)}${txt(left + w / 2, 208, name, 'middle', 'dim')}`;
+    }).join('') + '<line class="grid" x1="20" x2="320" y1="190" y2="190"/>') + '<p class="dim center">Days visited in the month</p>';
+  }
+
+  // Donut: the age mix of everyone on the reports counted so far.
+  function donut(ready) {
+    const parts = E.AGES.map((k, i) => ({ label: E.LABEL[k], v: ready[k], c: HUES[i] })), total = parts.reduce((s, p) => s + p.v, 0);
+    if (!total) return '<p class="dim">No age numbers yet.</p>';
+    const C = 2 * Math.PI * 70; let at = 0;
+    const rings = parts.map(p => { const len = C * p.v / total, out = `<circle cx="110" cy="100" r="70" fill="none" stroke="${p.c}" stroke-width="36" stroke-dasharray="${Math.max(len - 2, 0)} ${C - Math.max(len - 2, 0)}" stroke-dashoffset="${-at}" transform="rotate(-90 110 100)"><title>${p.label}: ${fmt(p.v)} people</title></circle>`; at += len; return out; }).join('');
+    return svg(220, 200, 'Age mix of people served', rings + txt(110, 98, fmt(total), 'middle', 'big') + txt(110, 118, 'people', 'middle', 'dim')) +
+      `<p class="legend">${parts.map(p => `<span><i style="background:${p.c}"></i>${esc(p.label)}: <b>${Math.round(100 * p.v / total)}%</b></span>`).join('')}</p>`;
+  }
+
+  function charts(a) {
+    return `<div class="charts"><figure><h3>Trend by ZIP code</h3><p>Different people each month, for the ZIP codes picked above.</p>${lineChart(a)}</figure>
+      ${a.now ? `<figure><h3>How often people come</h3><p>People by number of visit days in ${monthName(month)}, from partners with visit records.</p>${histogram(a.now)}</figure>` : ''}
+      <figure><h3>Who is being served</h3><p>Age mix on the ${monthName(month)} reports counted so far, county-wide.</p>${donut(E.totals(res, decisions()).ready)}</figure></div>`;
+  }
+
   const need = (type, why) => `<p class="note">Add the “${E.TYPES[type].name}” file ${why}.</p>`;
 
   const SAVE = {
