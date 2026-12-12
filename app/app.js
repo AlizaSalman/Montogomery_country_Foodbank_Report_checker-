@@ -178,6 +178,8 @@
       const none = a.rows.filter(r => r.sites === 0 && r.unique), freq = a.rows.filter(r => r.frequent >= E.SET.smallCell).sort((x, y) => y.frequent / y.unique - x.frequent / x.unique), fm = freq.length ? freq[0].frequent / freq[0].unique : 1, hidden = a.rows.filter(r => r.frequent != null && r.frequent < E.SET.smallCell);
       return `<h2>Montgomery County ZIP codes that stand out for need</h2><p>We line up the county’s ${a.rows.length} ZIP codes on each ticked signal, from lowest to highest, and average their places. Untick a signal to see how the order changes.</p>
       <div class="three">${top.map(r => `<div><b>${esc(r.zip)}</b>${esc(r.town)}<p>${[`${fmt(r.served)} people served`, r.often && `${r.often.toFixed(1)} visit days each`, r.sites != null && (r.sites ? plural(r.sites, 'partner site') : 'no partner site')].filter(Boolean).join(', ')}</p></div>`).join('')}</div>
+      ${compare(a)}
+      <h2>All ${a.rows.length} ZIP codes</h2>
       <div class="zips"><div class="h">ZIP code</div>${S.map(k => `<div class="h"><label title="${E.SIGNALS[k].help}"><input type="checkbox" id="s-${k}" data-signal="${k}" ${signals.includes(k) ? 'checked' : ''}>${E.SIGNALS[k].label}</label></div>`).join('')}<div class="h u">Different people</div>
       ${a.rows.map(r => `<div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div>${S.map(k => `<div class="mb">${r.sites === 0 && k === 'perSite' ? '' : `<i style="width:${(60 * (r[k] || 0) / max[k]).toFixed(1)}%"></i>`}<span>${r.small && k !== 'served' ? 'under ' + E.SET.smallCell : show[k](r)}</span></div>`).join('')}<div class="u">${r.small ? 'under ' + E.SET.smallCell : r.unique == null ? (a.now ? 'no visits' : 'none') : fmt(r.unique)}</div>`).join('')}</div>
       <p style="margin-top:16px" class="dim">People served comes from form reports and can count someone more than once.${a.heldOut ? ` ${plural(a.heldOut, 'report')} still waiting for a decision ${a.heldOut === 1 ? 'is' : 'are'} left out, so the order may shift.` : ''}${a.noZip ? ` ${plural(a.noZip, 'report')} came without ZIP codes, mostly from Link2Feed.` : ''} A ZIP code can also look quiet because people there can’t reach a pantry.</p>
@@ -192,13 +194,44 @@
     } },
     send: { tab: 'Totals to send', html() {
       const t = E.totals(res, decisions()), nm = E.nextMonth(month), d = n => `${MON[+nm.slice(5) - 1].slice(0, 3)} ${n}`, z = Object.values(t.zip).reduce((a, b) => a + b, 0);
-      return `<h2>${monthName(month)} totals</h2>${t.waiting.length ? `<p class="note bad">Not final: ${plural(t.waiting.length, 'report is', 'reports are')} waiting for a decision and left out of these totals. ${t.waiting.map(i => esc(res.reports.find(r => r.id === i).partner)).join(', ')}.</p>` : '<p class="note">Every report that had to be fixed has a decision.</p>'}${res.missing.length ? `<p>${plural(res.missing.length, 'partner report')} not in yet: ${esc(res.missing.map(m => m.partner).join(', '))}.</p>` : ''}
+      return `${schedule()}<h2>${monthName(month)} totals</h2>${t.waiting.length ? `<p class="note bad">Not final: ${plural(t.waiting.length, 'report is', 'reports are')} waiting for a decision and left out of these totals. ${t.waiting.map(i => esc(res.reports.find(r => r.id === i).partner)).join(', ')}.</p>` : '<p class="note">Every report that had to be fixed has a decision.</p>'}${res.missing.length ? `<p>${plural(res.missing.length, 'partner report')} not in yet: ${esc(res.missing.map(m => m.partner).join(', '))}.</p>` : ''}
       <div class="row" style="margin:16px 0"><button class="main" data-save="totals">Totals for leadership (${d(8)}) and Houston’s survey (${d(10)})</button><button class="main" data-save="zip">ZIP file for Houston (${d(15)})</button><button data-save="flags">Flag list with reasons</button></div>
       <div class="two"><section><h3>${plural(t.counted, 'report')} counted</h3><table><tbody>${E.COUNTS.map(f => `<tr><td>${E.LABEL[f]}</td><td class="num">${fmt(t.ready[f])}</td></tr>`).join('')}</tbody></table></section>
       <section><h3>By kind of report</h3><table><thead><tr><th></th><th class="num">Reports</th><th class="num">Households</th><th class="num">People</th></tr></thead><tbody>${Object.entries(t.byKind).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${fmt(v.reports)}</td><td class="num">${fmt(v.households)}</td><td class="num">${fmt(v.people)}</td></tr>`).join('')}</tbody></table>
       <p style="margin-top:20px">The ZIP file has ${fmt(z)} people from ${plural(t.zipReports, 'report')}. ${t.noZip ? `${plural(t.noZip, 'counted report')} came without ZIP codes. Add those from Link2Feed before sending.` : ''}</p>${t.zipMismatch.length ? `<p class="note">ZIP codes still don’t match the total on ${esc(t.zipMismatch.join(', '))}, which you kept as sent.</p>` : ''}</section></div>`;
     } }
   };
+  // The three places each month's numbers go, and the day of the next month each is due.
+  const DEADLINES = [
+    [8, 'Leadership', 'The food bank’s own leaders see the totals first: how many households and people were served.'],
+    [10, 'Houston Food Bank’s survey', 'Houston Food Bank supplies this food bank and sends a survey each month. It asks for the same kind of totals.'],
+    [15, 'ZIP code file to Houston', 'The people served, split up by ZIP code. It shows Houston where the people being helped live.']
+  ];
+  function schedule() {
+    const nm = E.nextMonth(month), rows = DEADLINES.map(([n, who, what]) => { const iso = `${nm}-${String(n).padStart(2, '0')}`; return { iso, who, what, past: E.urgency(iso, today()).days }; });
+    const next = rows.find(x => x.past <= 0), when = n => n > 0 ? `${plural(n, 'day')} ago` : n === 0 ? 'Today' : n === -1 ? 'Tomorrow' : `In ${-n} days`;
+    return `<h2>Where ${monthName(month)}’s numbers go</h2><p>Partner reports are due ${day(res.due)}. That leaves ${DEADLINES[0][0] - E.SET.dueDay} days to chase late partners and fix mistakes before the first deadline.</p>
+      <ol class="steps due">${rows.map(x => `<li ${x === next ? 'aria-current="step"' : ''}><b>${day(x.iso)}: ${x.who}</b><span>${when(x.past)}</span><p>${x.what}</p></li>`).join('')}</ol>`;
+  }
+  // Side by side view of up to three ZIP codes, for this month and any other month that is loaded.
+  let picked = [];
+  function compare(a) {
+    const zips = a.rows.map(r => r.zip).sort();
+    if (!picked.length) picked = [a.rows[0].zip, a.rows[1]?.zip || '', ''];
+    const chosen = [...new Set(picked.filter(z => zips.includes(z)))], row = z => a.rows.find(r => r.zip === z);
+    const months = E.months(data).map(m => { const c = E.check(data, m), d = Object.fromEntries(c.reports.map(r => [r.id, decided(r)]).filter(x => x[1])); return { m, t: E.totals(c, d) }; }).filter(x => x.t.zipReports);
+    const lines = [
+      ...months.map(x => [`People served, ${monthName(x.m)} ${x.m.slice(0, 4)}`, z => fmt(x.t.zip[z] || 0)]),
+      ...a.trend.map((m, i) => [`Different people, ${monthName(m)} ${m.slice(0, 4)}`, z => row(z).trend[i] == null ? `Under ${E.SET.smallCell}` : fmt(row(z).trend[i])]),
+      ...(a.now ? [['Visit days per person', z => row(z).often == null ? 'none' : row(z).often.toFixed(2)],
+        [`Came ${E.SET.frequentDays} or more days`, z => row(z).frequent >= E.SET.smallCell ? fmt(row(z).frequent) : `Under ${E.SET.smallCell}`]] : []),
+      ...(data.partners ? [['Partner sites', z => fmt(row(z).sites)], ['People per partner site', z => row(z).sites ? fmt(Math.round(row(z).perSite)) : 'No site']] : []),
+      ['Place in the need ranking', z => `${a.rows.indexOf(row(z)) + 1} of ${a.rows.length}`]
+    ];
+    const select = i => `<label>ZIP code ${i + 1}<select id="cmp${i}" data-cmp="${i}"><option value="">None</option>${zips.map(z => `<option value="${esc(z)}" ${picked[i] === z ? 'selected' : ''}>${esc(z)} ${esc(row(z).town)}</option>`).join('')}</select></label>`;
+    return `<section class="compare"><h2>Compare ZIP codes</h2><div class="bar">${[0, 1, 2].map(select).join('')}</div>${chosen.length ? `<div class="scroll"><table><thead><tr><th></th>${chosen.map(z => `<th class="num">${esc(z)}<br>${esc(row(z).town)}</th>`).join('')}</tr></thead><tbody>${lines.map(([label, get]) => `<tr><td>${label}</td>${chosen.map(z => `<td class="num">${get(z)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="dim">Pick a ZIP code to see its numbers.</p>'}
+      <p class="dim" style="margin-top:8px">To compare months, drop in both months’ report and ZIP code files together.</p></section>`;
+  }
   const need = (type, why) => `<p class="note">Add the “${E.TYPES[type].name}” file ${why}.</p>`;
 
   const SAVE = {
@@ -272,6 +305,7 @@
     if (e.target.dataset.signal) { const k = e.target.dataset.signal, next = signals.includes(k) ? signals.filter(s => s !== k) : [...signals, k]; if (next.length) signals = next; else toast('Keep at least one signal ticked.'); view(); $('s-' + k).focus(); }
   });
   document.addEventListener('change', e => {
+    if (e.target.dataset.cmp) { picked[+e.target.dataset.cmp] = e.target.value; view(); $(e.target.id).focus(); }
     if (e.target.id === 'me') { me = e.target.value.trim(); try { localStorage.setItem('report-sender', me); } catch { /* fine without */ } view(); }
     if (e.target.id === 'asof') { asOf = e.target.value || today(); quiet = false; view(); popCalls(); }
   });
