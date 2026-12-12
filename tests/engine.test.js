@@ -30,6 +30,13 @@ test('holds reports back until a person decides', () => {
   assert.equal(E.totals(res, { R30101: 'ask' }).counted, 80);
   assert.equal(nov.reports.find(r => r.report_id === 'R30113').total_individuals, '189400'); // the upload is never changed
 });
+test('Montgomery County only, even without a ZIP code file', () => {
+  const { zips, ...d } = nov, far = { ...d, partners: d.partners.map(p => p.partner_id === 'P-001' ? { ...p, zip: '77002' } : p) };
+  assert.deepStrictEqual(E.COUNTY.map(z => z.zip), zips.map(z => z.zip));
+  assert.ok(ids(E.check(d, '2026-11'), 'P-055').includes('outside')); assert.deepStrictEqual(res.away, []);
+  const r = E.check(far, '2026-11'); assert.deepStrictEqual(r.away, ['P-001']); assert.equal(r.reports.length, 89); assert.equal(r.owed, 91); assert.equal(r.missing.length, 3);
+  assert.equal(E.areas(d, res, {}, Object.keys(E.SIGNALS)).rows.length, 21);
+});
 test('a clean report has no flags', () => assert.deepStrictEqual(one(row()).reports[0].flags, []));
 test('made-up-number patterns', () => {
   const has = (r, id) => r.reports.some(x => x.flags.some(f => f.id === id));

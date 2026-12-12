@@ -121,7 +121,7 @@
       const max = Object.fromEntries(S.map(k => [k, Math.max(...a.rows.map(r => r[k] || 0), 1e-9)])), top = a.rows.slice(0, 3);
       const show = { served: r => fmt(r.served), often: r => r.often == null ? 'none' : r.often.toFixed(2), perSite: r => r.sites === 0 ? 'No site' : r.perSite == null ? 'none' : fmt(Math.round(r.perSite)) };
       const none = a.rows.filter(r => r.sites === 0 && (r.served || r.unique)), freq = a.rows.filter(r => r.frequent >= E.SET.smallCell).sort((x, y) => y.frequent / y.unique - x.frequent / x.unique), fm = freq.length ? freq[0].frequent / freq[0].unique : 1, hidden = a.rows.filter(r => r.frequent != null && r.frequent < E.SET.smallCell);
-      return `<h2>ZIP codes that stand out for need</h2><p>We line up the ZIP codes on each ticked signal, from lowest to highest, and average their places. Untick a signal to see how the order changes.</p>
+      return `<h2>Montgomery County ZIP codes that stand out for need</h2><p>We line up the county’s ${a.rows.length} ZIP codes on each ticked signal, from lowest to highest, and average their places. Untick a signal to see how the order changes.</p>
       <div class="three">${top.map(r => `<div><b>${esc(r.zip)}</b>${esc(r.town)}<p>${[`${fmt(r.served)} people served`, r.often && `${r.often.toFixed(1)} visit days each`, r.sites != null && (r.sites ? plural(r.sites, 'partner site') : 'no partner site')].filter(Boolean).join(', ')}</p></div>`).join('')}</div>
       <div class="zips"><div class="h">ZIP code</div>${S.map(k => `<div class="h"><label title="${E.SIGNALS[k].help}"><input type="checkbox" id="s-${k}" data-signal="${k}" ${signals.includes(k) ? 'checked' : ''}>${E.SIGNALS[k].label}</label></div>`).join('')}<div class="h u">Different people</div>
       ${a.rows.map(r => `<div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div>${S.map(k => `<div class="mb">${r.sites === 0 && k === 'perSite' ? '' : `<i style="width:${(60 * (r[k] || 0) / max[k]).toFixed(1)}%"></i>`}<span>${show[k](r)}</span></div>`).join('')}<div class="u">${r.unique == null ? 'none' : fmt(r.unique)}</div>`).join('')}</div>
@@ -129,7 +129,7 @@
       ${none.length ? `<p class="note">No partner site on the list: ${none.map(r => `${esc(r.zip)} ${esc(r.town)}, where ${fmt(r.unique)} different people still visited a pantry somewhere`).join('; ')}.</p>` : ''}
       ${a.now ? `<div class="two"><section><h2>Where people come back most often</h2><p>Share of people who visited on ${E.SET.frequentDays} or more days in ${monthName(month)}.</p>${freq.map(r => `<div class="zips" style="grid-template-columns:120px minmax(0,1fr)"><div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div><div class="mb" style="flex-direction:row;align-items:center!important"><i style="width:${(45 * r.frequent / r.unique / fm).toFixed(1)}%"></i><span>${Math.round(100 * r.frequent / r.unique)}% (${r.frequent} people)</span></div></div>`).join('')}${hidden.length ? `<p class="dim" style="margin-top:12px">Not shown because fewer than ${E.SET.smallCell} people did: ${hidden.map(r => esc(r.zip)).join(', ')}. Groups that small could point to a person.</p>` : ''}</section>
       <section><h2>${fmt(a.now.people)} different people, ${fmt(a.now.records)} visit records</h2><p>Each random key is counted once for the month, under the ZIP code it gave most often. Two records on the same day count as one visit day.</p><table><tbody>
-      <tr><td>Anonymous records, which can’t be counted once</td><td class="num">${fmt(a.now.anonymous)}</td></tr><tr><td>People with no ZIP code on any visit</td><td class="num">${fmt(a.now.noZip)}</td></tr><tr><td>Possible double entries: same person, day, partner and program</td><td class="num">${fmt(a.now.doubles)}</td></tr></tbody></table><p class="dim" style="margin-top:12px">The visit file covers ${new Set(data.visits.map(v => v.partner_id)).size} partners, so these are not county totals.</p></section></div>` : need('visits', 'to count each person once')}`;
+      <tr><td>Anonymous records, which can’t be counted once</td><td class="num">${fmt(a.now.anonymous)}</td></tr><tr><td>People with no ZIP code on any visit</td><td class="num">${fmt(a.now.noZip)}</td></tr><tr><td>Possible double entries: same person, day, partner and program</td><td class="num">${fmt(a.now.doubles)}</td></tr>${a.beyond ? `<tr><td>People living outside the county’s ZIP codes</td><td class="num">${fmt(a.beyond)}</td></tr>` : ''}</tbody></table><p class="dim" style="margin-top:12px">The visit file covers ${new Set(data.visits.map(v => v.partner_id)).size} partners, so these are not county totals.</p></section></div>` : need('visits', 'to count each person once')}`;
     } },
     send: { tab: 'Totals to send', html() {
       const t = E.totals(res, decisions()), nm = E.nextMonth(month), d = n => `${MON[+nm.slice(5) - 1].slice(0, 3)} ${n}`, z = Object.values(t.zip).reduce((a, b) => a + b, 0);
@@ -144,7 +144,7 @@
 
   const SAVE = {
     totals() { const t = E.totals(res, decisions()); save(`totals-${month}.csv`, [['measure', 'total'], ['reports_counted', t.counted], ['reports_waiting_for_decision', t.waiting.length], ['reports_missing', res.missing.length], ...E.COUNTS.map(f => [f, t.ready[f]])]); },
-    zip() { const t = E.totals(res, decisions()), town = new Map((data.zips || []).map(z => [z.zip, z.town])); save(`people-by-zip-${month}.csv`, [['reporting_month', 'zip', 'town', 'people'], ...Object.keys(t.zip).sort().map(z => [month, z, data.zips ? town.get(z) || 'outside service area' : '', t.zip[z]])]); },
+    zip() { const t = E.totals(res, decisions()), town = new Map(E.areaOf(data).map(z => [z.zip, z.town])); save(`people-by-zip-${month}.csv`, [['reporting_month', 'zip', 'town', 'people'], ...Object.keys(t.zip).sort().map(z => [month, z, town.get(z) || 'outside service area', t.zip[z]])]); },
     flags() { save(`flags-${month}.csv`, [['report_id', 'partner_id', 'level', 'what', 'why', 'suggestion', 'decision'], ...res.reports.flatMap(r => r.flags.map(f => [r.id, r.partner, LEVEL[f.level], f.title, f.why, f.fix ? Object.entries(f.fix).map(([k, v]) => k === 'exclude' ? 'leave out' : `${k} = ${v}`).join('; ') : '', DONE[decided(r)] || 'open']))]); }
   };
 
@@ -159,7 +159,7 @@
     document.querySelector('.key').hidden = !all.length;
     $('loaded').innerHTML = names.length ? `${sample ? '<b>Showing the invented sample data.</b> ' : ''}${names.map(n => `${E.TYPES[n.type].name} (${fmt(n.rows)} rows)`).join(', ')}` : 'No files loaded.';
     $('practice').hidden = !sample || names.some(n => n.name.startsWith('practice'));
-    $('notes').innerHTML = notes.map(n => `<p class="note ${n.bad ? 'bad' : ''}">${esc(n.text)}</p>`).join('');
+    $('notes').innerHTML = (res.away?.length ? `<p class="note">Montgomery County only. Left out because their site is outside the service area: ${esc(res.away.join(', '))}.</p>` : '') + notes.map(n => `<p class="note ${n.bad ? 'bad' : ''}">${esc(n.text)}</p>`).join('');
   }
   function view() {
     const at = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'reports';

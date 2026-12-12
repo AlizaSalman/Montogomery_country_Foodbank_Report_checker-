@@ -1,0 +1,4 @@
+# Staff accounts. Never commit these.
+private/
+.env
+.DS_Store

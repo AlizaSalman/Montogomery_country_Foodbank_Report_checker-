@@ -18,6 +18,9 @@
     frequentDays: 4,         // visit days in a month that count as frequent
     smallCell: 5             // never show a count of frequent visitors below this
   };
+  // Montgomery County Food Bank's service area, from its own list. An uploaded ZIP code file replaces this one.
+  const COUNTY = [['77301', 'Conroe'], ['77302', 'Conroe'], ['77303', 'Conroe'], ['77304', 'Conroe'], ['77306', 'Conroe'], ['77316', 'Montgomery'], ['77318', 'Willis'], ['77354', 'Magnolia'], ['77355', 'Magnolia'], ['77356', 'Montgomery'], ['77357', 'New Caney'], ['77362', 'Pinehurst'], ['77365', 'Porter'], ['77378', 'Willis'], ['77380', 'The Woodlands'], ['77381', 'The Woodlands'], ['77382', 'The Woodlands'], ['77384', 'Conroe'], ['77385', 'Conroe'], ['77386', 'Spring'], ['77873', 'Richards']].map(([zip, town]) => ({ zip, town }));
+  const areaOf = d => (d.zips || COUNTY).filter(z => !/^n/i.test(z.in_mcfb_service_area || ''));
   const fmt = n => n == null ? 'blank' : Number(n).toLocaleString('en-US');
   const sum = a => a.reduce((x, y) => x + y, 0);
   const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
@@ -202,9 +205,11 @@
   }
 
   function check(d, month) {
-    const reports = build(d.reports || [], d, month), prior = build(d.reports || [], d, prevMonth(month));
-    const area = d.zips ? new Set(d.zips.map(z => z.zip)) : null;
-    const partner = new Map((d.partners || []).map(p => [p.partner_id, p]));
+    const area = new Set(areaOf(d).map(z => z.zip)), partner = new Map((d.partners || []).map(p => [p.partner_id, p]));
+    // Montgomery County only: partners whose site is in another county are set aside, and the page says so.
+    const away = new Set((d.partners || []).filter(p => p.zip && !area.has(p.zip)).map(p => p.partner_id));
+    d = { ...d, reports: (d.reports || []).filter(r => !away.has(r.partner_id)), expected: d.expected?.filter(e => !away.has(e.partner_id)) };
+    const reports = build(d.reports, d, month), prior = build(d.reports, d, prevMonth(month));
     for (const r of [...reports, ...prior]) r.flags = checkNumbers(r);
     const bestGuess = r => applied(r, true).n;
     const same = (a, b) => COUNTS.every(f => a.n[f] === b.n[f]);
@@ -230,7 +235,7 @@
 
     for (const r of reports) {
       const broken = r.flags.some(f => ['unreadable', 'no_total'].includes(f.id)); 
-      if (area) for (const z of r.zips) if (!area.has(z.zip)) r.flags.push({ id: 'outside', level: 'check', title: 'A ZIP code outside the service area', why: `${fmt(z.people)} people are listed under ${z.zip}, which isn’t on the service area list. It could be a typo, or neighbors who live outside the county.`, fields: ['zip:' + z.zip], fix: null });
+      for (const z of r.zips) if (!area.has(z.zip)) r.flags.push({ id: 'outside', level: 'check', title: 'A ZIP code outside Montgomery County’s service area', why: `${fmt(z.people)} people are listed under ${z.zip}, which isn’t on the service area list. It could be a typo, or neighbors who live outside the county.`, fields: ['zip:' + z.zip], fix: null });
       if (/^\d{4}-\d{2}-\d{2}$/.test(r.date)) {
         const h = holiday(r.date);
         if (!r.date.startsWith(month)) r.flags.push({ id: 'date', level: 'check', title: 'The distribution date is in another month', why: `The report is for ${month}, but the date is ${r.date}.`, fields: ['date'], fix: null });
@@ -258,7 +263,7 @@
       const must = r.flags.filter(f => f.level === 'fix');
       r.fixable = r.flags.some(f => f.fix) && must.every(f => f.fix);
     }
-    return { month, reports, prior: prior.length, ...chase(d, month, reports) };
+    return { month, reports, prior: prior.length, away: [...away].sort(), ...chase(d, month, reports) };
   }
 
   function chase(d, month, reports) {
@@ -333,10 +338,9 @@
     const tot = totals(res, decisions), hasVisits = (d.visits || []).some(v => v.visit_date.startsWith(res.month));
     const now = hasVisits ? reach(d.visits, res.month) : null;
     const trend = hasVisits ? [...new Set(d.visits.map(v => v.visit_date.slice(0, 7)))].filter(m => m <= res.month).sort().slice(-3).map(m => reach(d.visits, m)) : [];
-    const town = new Map((d.zips || []).map(z => [z.zip, z.town])), sites = {};
+    const town = new Map(areaOf(d).map(z => [z.zip, z.town])), sites = {};
     for (const p of d.partners || []) sites[p.zip] = (sites[p.zip] || 0) + 1;
-    const list = d.zips ? d.zips.map(z => z.zip) : [...new Set([...Object.keys(tot.zip), ...Object.keys(now?.zip || {})])];
-    const rows = list.map(zip => {
+    const rows = areaOf(d).map(({ zip }) => {
       const v = now?.zip[zip], served = tot.zip[zip] || 0, n = sites[zip] || 0;
       return { zip, town: town.get(zip) || '', served, unique: v?.people ?? (now ? 0 : null), often: v ? v.days / v.people : null, frequent: v ? v.frequent : null, sites: d.partners ? n : null,
         perSite: d.partners ? served / Math.max(n, 1) : null, trend: trend.map(t => t.zip[zip]?.people || 0) };
@@ -347,7 +351,8 @@
     }
     for (const r of rows) { const u = use.map(k => r.rank[k]).filter(v => v != null); r.score = u.length ? sum(u) / u.length : null; }
     rows.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.served - a.served);
-    return { rows, now, trend: trend.map(t => t.month), heldOut: tot.waiting.length, noZip: tot.noZip };
+    const beyond = Object.entries(now?.zip || {}).filter(([z]) => !town.has(z)).reduce((n, [, v]) => n + v.people, 0);
+    return { rows, beyond, now, trend: trend.map(t => t.month), heldOut: tot.waiting.length, noZip: tot.noZip };
   }
 
   /* ---------- files out ---------- */
@@ -356,6 +361,6 @@
     return rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
   }
 
-  const Engine = { AGES, ETHS, COUNTS, LABEL, SET, TYPES, SIGNALS, fmt, parseCSV, readFile, mergeRows, months, check, settle, totals, reach, areas, toCSV, nextMonth, prevMonth, roundChance };
+  const Engine = { COUNTY, areaOf, AGES, ETHS, COUNTS, LABEL, SET, TYPES, SIGNALS, fmt, parseCSV, readFile, mergeRows, months, check, settle, totals, reach, areas, toCSV, nextMonth, prevMonth, roundChance };
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine; else root.Engine = Engine;
 })(typeof window !== 'undefined' ? window : globalThis);

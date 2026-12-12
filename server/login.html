@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Staff sign in</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1b0e17);--ink:light-dark(#2b0f20,#fbeef5);--dim:light-dark(#6d5563,#c9adbd);--line:light-dark(#a58c9a,#7d6072);--beet:light-dark(#6b1746,#4a0f31)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);background:var(--bg);color:var(--ink);font:16px/1.5 Avenir Next,Avenir,Segoe UI,system-ui,sans-serif}
+header{background:var(--beet);color:#fff;padding:clamp(24px,6vw,88px);display:flex;flex-direction:column;justify-content:center}
+h1{font-size:clamp(32px,4vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px}header p{margin:0;font-size:18px}
+main{padding:clamp(24px,6vw,88px);display:flex;flex-direction:column;justify-content:center}form{width:100%;max-width:360px}
+h2{font-size:26px;margin:0 0 20px}label{display:block;font-weight:600;margin:0 0 4px}
+input{width:100%;font:inherit;min-height:46px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);margin:0 0 16px}
+button{width:100%;font:inherit;font-weight:600;min-height:46px;border:0;border-radius:8px;background:light-dark(#6b1746,#a8316f);color:#fff;cursor:pointer}
+:focus-visible{outline:3px solid #ffc145;outline-offset:2px}
+.err{background:light-dark(#ffd9d1,#6b2113);padding:10px 14px;border-radius:8px;margin:0 0 16px}.dim{color:var(--dim);font-size:15px;margin:16px 0 0}
+@media(max-width:700px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}main{justify-content:flex-start}}
+</style>
+</head>
+<body>
+<header><h1>Partner report checker</h1><p>Montgomery County Food Bank, Programs</p></header>
+<main><form method="post" action="/login">
+<h2>Staff sign in</h2>
+<!--error-->
+<label for="user">Username</label><input id="user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+<button>Sign in</button>
+<p class="dim">No account, or forgot your password? Ask the person who looks after this tool.</p>
+</form></main>
+</body>
+</html>

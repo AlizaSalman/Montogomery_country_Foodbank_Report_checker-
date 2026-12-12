@@ -8,6 +8,8 @@
 
 Drop in the month's partner reports and see which ones look wrong and why, who hasn't reported, and which ZIP codes stand out for need.
 
+It covers Montgomery County only. The food bank's 21 ZIP codes are built in, and partners with a site outside them are set aside, with a note saying so.
+
 ## Who it's for
 
 The Programs Manager at the Montgomery County Food Bank. Today they check about 90 reports by eye each month before totals go out on the 8th, 10th and 15th. With this, they start from a short list with a plain reason for each flag.
@@ -26,6 +28,14 @@ The Programs Manager at the Montgomery County Food Bank. Today they check about 
 2. The sample November loads by itself. Choose a fix on a flagged report and watch the totals change.
 3. Click "Add a made-up October to compare" to see the checks that need last month.
 4. To use your own exports, drop the CSV files on the page, all at once or one at a time.
+
+### With a staff login
+
+`server/server.js` puts the same site behind a sign-in page. It needs [Node](https://nodejs.org) and nothing else.
+
+1. Add an account: `node server/server.js add-user maria`. It prints a password once.
+2. Start the site: `node server/server.js`, then open http://localhost:3000.
+3. Remove someone with `node server/server.js remove-user maria`. They are signed out at once.
 
 ## What's real and what's faked
 
@@ -47,12 +57,15 @@ Privacy:
 - A file with names, addresses, phone numbers, emails or Social Security numbers is refused before anything is shown. This check looks at column names and common patterns, so it is a safety net and not a guarantee.
 - Counts of frequent visitors below 5 in a ZIP code are hidden, and no individual visitor is listed.
 
+Login: passwords are stored scrambled in `private/users.json`, which Git ignores. Five wrong tries lock a username for 15 minutes, and a sign-in lasts 8 hours. The login protects the hosted site. This code and its invented sample data are public, so anyone can still open `app/index.html` from the repo, but no real report is ever in it.
+
 A person decides every flag. Reports that must be fixed stay out of the totals until then, and nothing is written back to Airtable or Link2Feed.
 
 ## What the food bank would need to use this
 
 - Each month, CSV exports of the Airtable reports, the people-by-ZIP table and the list of who owes a report.
 - Optional: de-identified visits from Link2Feed, and the partner list.
+- To share it with staff: a host that runs Node over HTTPS, with `HOST=0.0.0.0` and a disk that keeps `private/users.json`. GitHub Pages can't do this, because it has no login.
 - A named staff owner, and an agreed list of what data the tool may see.
 - A look at the limits at the top of `app/engine.js`. They are our guesses: for example, 8 people per household, or a 50% change from last month.
 
@@ -73,6 +86,6 @@ Limits to know about:
 
 ## For whoever picks this up
 
-- `app/engine.js` has the rules and `app/app.js` has the page.
-- Run the tests with `node --test tests/engine.test.js`.
+- `app/engine.js` has the rules, `app/app.js` has the page and `server/server.js` has the login.
+- Run the tests with `node --test tests/*.test.js`.
 - After changing anything in `samples/`, run `node tests/build_sample.js`.
