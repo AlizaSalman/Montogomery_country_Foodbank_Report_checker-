@@ -1,4 +1,4 @@
-:root{color-scheme:light dark;
+:root{color-scheme:light;
 --bg:light-dark(#fff,#1b0e17);--soft:light-dark(#f8f1f5,#2a1724);--ink:light-dark(#2b0f20,#fbeef5);--dim:light-dark(#6d5563,#c9adbd);--line:light-dark(#e4d5dd,#4a2f40);
 --beet:light-dark(#6b1746,#4a0f31);--bar:light-dark(#8f2560,#d9669f);--track:light-dark(#f1e3ea,#3a2131);
 --gold:#ffc145;--goldbg:light-dark(#ffe9b8,#5c430c);--red:light-dark(#c42d17,#ff8a73);--redbg:light-dark(#ffd9d1,#6b2113)}
@@ -66,6 +66,23 @@ footer{background:var(--soft)}footer p{margin:0}
 .bar label{flex:1 1 200px;max-width:320px;font-weight:600;font-size:15px}.bar label input{display:block;width:100%;font:inherit;font-weight:400;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 textarea.short{min-height:110px}.act ul,#calls ul{margin:0 0 14px;padding-left:20px}
 #calls{width:min(560px,calc(100vw - 32px));max-height:85vh;overflow:auto;border:0;border-radius:12px;padding:24px;background:var(--bg);color:var(--ink)}#calls::backdrop{background:#1b0e17b3}#calls section{border-top:1px solid var(--line);padding:16px 0}#calls section p{margin:0 0 8px}
+
+/* Light header: the top band was plum with white text */
+.top{background:#f8f1f5;color:#2b0f20}
+.top .account, .top .account span{color:#2b0f20}
+.top .account button{background:#fff;color:#2b0f20;border-color:#2b0f2066}
+.name select{background:#fff;color:#2b0f20;border-color:#2b0f2066}
+.wall .ok,.t.ok{background:#e4d5dd;color:#2b0f20}
+.wall .missing,.t.missing{background:transparent;color:#2b0f20;border:1px dashed #2b0f20}
+.wall .check{color:#2b0f20}
+.top dt,.top .figures dt{color:#6d5563}
+.top dd{color:#2b0f20}
+
+/* Less on screen until asked for */
+details.next{margin-top:8px}
+details.next summary{cursor:pointer;font-weight:600;color:var(--beet)}
+details.next[open] summary{margin-bottom:8px}
+details.more summary{cursor:pointer;font-weight:600;color:var(--beet);margin-bottom:8px}
 .due{margin-bottom:32px}.due p{margin:8px 0 0}.due span{font-weight:600}
 @media(max-width:700px){.due{grid-template-columns:minmax(0,1fr)}}
 .compare{margin:0 0 32px}.compare .bar label{flex:1 1 150px}.compare select{display:block;width:100%;margin-top:2px;font-weight:400}

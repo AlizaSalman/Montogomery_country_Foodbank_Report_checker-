@@ -20,6 +20,7 @@
     </div>
     <div>
       <div id="wall" class="wall" role="group" aria-label="One tile per partner"></div>
+      <p id="wallnote" class="dim"></p>
       <p class="key"><span><i class="t ok"></i>Ready</span><span><i class="t check"></i>Worth a look</span><span><i class="t fix"></i>Must fix</span><span><i class="t missing"></i>Not in yet</span></p>
     </div>
   </div>
@@ -28,10 +29,10 @@
 <section class="band files">
   <div class="in">
     <label id="drop" class="drop" for="file"><b>Drop this month’s CSV files here</b><span>or choose them from your computer. They stay on this computer.</span><input id="file" type="file" accept=".csv,.tsv,.txt,text/csv" multiple></label>
-    <div>
+    <details class="more"><summary>Files and sample data</summary>
       <p id="loaded" class="loaded"></p>
       <p class="row"><button id="practice" class="plain">Add a made-up October to compare</button><button id="sample" class="plain">Start over with the sample</button><button id="clear" class="plain">Clear everything</button></p>
-    </div>
+    </details>
     <div id="notes" aria-live="polite"></div>
   </div>
 </section>
