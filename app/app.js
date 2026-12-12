@@ -301,9 +301,7 @@
     $('figures').innerHTML = !res.reports.length ? '' : [['People, as sent in', fmt(t.sent.people)], ['People, checked so far', fmt(t.ready.total_individuals)], ['Worth a look', fmt(res.reports.filter(r => state(r) === 'check').length)], ['Reports missing', data.expected ? fmt(res.missing.length) : 'unknown']].map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
     const worst = new Map(); for (const r of res.reports) { const o = worst.get(r.partner); if (!o || rank[state(r)] < rank[state(o)]) worst.set(r.partner, r); }
     const all = [...new Set([...worst.keys(), ...res.missing.map(m => m.partner)])].sort();
-    const attention = all.filter(p => { const r = worst.get(p); return !r || state(r) !== 'ok'; });
-    $('wallnote').textContent = `${all.length - attention.length} of ${all.length} partners are ready. Only the rest are shown.`;
-    $('wall').innerHTML = attention.map(p => { const r = worst.get(p), s = r ? state(r) : 'missing', l = r ? LEVEL[s] : 'Not in yet'; return `<button class="${s}" ${r ? `data-open="${esc(r.id)}"` : 'data-go="missing"'} title="${esc(p)}: ${l}" aria-label="${esc(p)}: ${l}">${esc(p.replace(/^P-/, ''))}</button>`; }).join('');
+    $('wall').innerHTML = all.map(p => { const r = worst.get(p), s = r ? state(r) : 'missing', l = r ? LEVEL[s] : 'Not in yet'; return `<button class="${s}" ${r ? `data-open="${esc(r.id)}"` : 'data-go="missing"'} title="${esc(p)}: ${l}" aria-label="${esc(p)}: ${l}">${esc(p.replace(/^P-/, ''))}</button>`; }).join('');
     document.querySelector('.key').hidden = !all.length;
     $('loaded').innerHTML = names.length ? `${sample ? '<b>Showing the invented sample data.</b> ' : ''}${names.map(n => `${E.TYPES[n.type].name} (${fmt(n.rows)} rows)`).join(', ')}` : 'No files loaded.';
     $('practice').hidden = !sample || names.some(n => n.name.startsWith('practice'));
