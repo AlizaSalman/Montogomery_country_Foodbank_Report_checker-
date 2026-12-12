@@ -45,7 +45,7 @@ const APP = path.join(__dirname, '../app');
 const FILES = { '/app.js': 'text/javascript', '/engine.js': 'text/javascript', '/sample-data.js': 'text/javascript', '/style.css': 'text/css' };
 const HEAD = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+  'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 };
 const send = (res, code, type, body, more) => { res.writeHead(code, { ...HEAD, 'Content-Type': type + '; charset=utf-8', ...more }); res.end(body); };
 const go = (res, to, more) => { res.writeHead(303, { ...HEAD, Location: to, ...more }); res.end(); };
@@ -56,7 +56,52 @@ const cookie = (req, value, age) => `session=${value}; HttpOnly; SameSite=Lax; P
 
 async function body(req) {
   let s = ''; for await (const c of req) { s += c; if (s.length > 4096) throw Object.assign(new Error('too big'), { code: 413 }); }
-  return new URLSearchParams(s);
+  return s;
+}
+const json = (res, code, obj) => send(res, code, 'application/json', JSON.stringify(obj));
+
+/* ---------- shared decisions: one file, so everyone signed in sees the same state ---------- */
+const DECISIONS = process.env.DECISIONS_FILE || path.join(__dirname, '../private/decisions.json');
+// Owner roles named in the food bank’s Track A brief. Change here if the food bank names them differently.
+const ROLES = ['Programs Manager', 'Programs Facilitator', 'Senior Manager of Programs'];
+const ACTS = ['use', 'keep', 'ask'];
+function readState() {
+  try { return JSON.parse(fs.readFileSync(DECISIONS, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return { decisions: {}, log: [] }; throw e; }
+}
+function writeState(st) {
+  fs.mkdirSync(path.dirname(DECISIONS), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(DECISIONS + '.new', JSON.stringify(st, null, 1), { mode: 0o600 }); fs.renameSync(DECISIONS + '.new', DECISIONS);
+}
+const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+const isDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+async function decide(req, res, name) {
+  if (!name) return json(res, 401, { error: 'Sign in first.' });
+  let f; try { f = JSON.parse(await body(req)); } catch { return json(res, 400, { error: 'Bad request.' }); }
+  if (!f || typeof f !== 'object') return json(res, 400, { error: 'Bad request.' });
+  const id = typeof f.report_id === 'string' ? f.report_id : '';
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return json(res, 400, { error: 'Unknown report.' });
+  if ('d' in f && f.d !== null && !ACTS.includes(f.d)) return json(res, 400, { error: 'Unknown decision.' });
+  if ('d' in f && f.d !== null && !Number.isInteger(f.s)) return json(res, 400, { error: 'Missing numbers stamp.' });
+  if ('owner' in f && f.owner !== '' && !ROLES.includes(f.owner)) return json(res, 400, { error: 'Unknown owner role.' });
+  if ('due' in f && f.due !== '' && !isDate(f.due)) return json(res, 400, { error: 'Due date must look like 2026-12-20.' });
+
+  const st = readState(), now = new Date().toISOString(), cur = { ...(st.decisions[id] || {}) }, changes = [];
+  // Two people on one report: the save must be based on the latest version, or it is refused and the page shows what changed.
+  if ('v' in f && f.v !== (cur.v || 0)) {
+    const last = st.log.filter(l => l.report_id === id).at(-1);
+    return json(res, 409, { error: last ? `${last.by} changed this report at ${last.at.replace('T', ' ').slice(0, 16)} UTC. The page now shows their change. Check it, then try again.` : 'This report changed. The page now shows the latest version.', decisions: st.decisions, log: st.log });
+  }
+  const log = (what, value) => changes.push({ at: now, by: name, report_id: id, what, value });
+  if ('d' in f) {
+    if (f.d === null) { if (cur.d) { delete cur.d; delete cur.s; delete cur.by; delete cur.at; log('decision', 'undone'); } }
+    else if (cur.d !== f.d || cur.s !== f.s) { Object.assign(cur, { d: f.d, s: f.s, by: name, at: now }); log('decision', f.d); }
+  }
+  if ('owner' in f && cur.owner !== f.owner) { cur.owner = f.owner; log('owner', f.owner || 'none'); }
+  if ('next' in f) { const t = clean(f.next, 300); if (cur.next !== t) { cur.next = t; log('next step', t || 'cleared'); } }
+  if ('due' in f && cur.due !== f.due) { cur.due = f.due; log('due', f.due || 'cleared'); }
+  if (changes.some(c => ['owner', 'next step', 'due'].includes(c.what))) Object.assign(cur, { edited_by: name, edited_at: now });
+  if (changes.length) { cur.v = (cur.v || 0) + 1; st.decisions[id] = cur; st.log.push(...changes); writeState(st); }
+  return json(res, 200, { me: name, roles: ROLES, decisions: st.decisions, log: st.log });
 }
 function sameSite(req) { // refuse forms posted from other websites
   const o = req.headers.origin; if (!o) return true;
@@ -68,8 +113,9 @@ async function handle(req, res) {
   if (req.method === 'POST') {
     if (!sameSite(req)) return send(res, 403, 'text/plain', 'Refused');
     if (url === '/logout') { sessions.delete(token(req)); return go(res, '/login', { 'Set-Cookie': cookie(req, '', 0) }); }
+    if (url === '/api/decide') return decide(req, res, name);
     if (url !== '/login') return send(res, 404, 'text/plain', 'Not found');
-    const f = await body(req), user = (f.get('user') || '').trim().toLowerCase(), pw = f.get('password') || '';
+    const f = new URLSearchParams(await body(req)), user = (f.get('user') || '').trim().toLowerCase(), pw = f.get('password') || '';
     const m = misses.get(user);
     if (m && m.n >= TRIES && m.until > Date.now()) return loginPage(res, 429, `Too many tries. Wait ${LOCK_MIN} minutes, then try again.`);
     // Count the try before checking it, so many at once can't slip through.
@@ -83,6 +129,7 @@ async function handle(req, res) {
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'text/plain', 'Not allowed');
   if (url === '/login') return name ? go(res, '/') : loginPage(res, 200);
+  if (url === '/api/state') return name ? json(res, 200, { me: name, roles: ROLES, ...readState() }) : json(res, 401, { error: 'Sign in first.' });
   if (!name) return go(res, '/login'); // everything past here needs a signed-in employee
   if (url === '/') return send(res, 200, 'text/html', homePage(name));
   if (Object.hasOwn(FILES, url)) return send(res, 200, FILES[url], fs.readFileSync(path.join(APP, url)));

@@ -58,3 +58,12 @@ test('counts each person once', () => {
   assert.equal(r.people, 1); assert.equal(r.anonymous, 1); assert.deepStrictEqual(r.zip, { 1: { people: 1, days: 2, frequent: 0 } });
 });
 test('spreadsheet-safe CSV', () => { assert.equal(E.toCSV([['=1+1', 'a,b', -5]]), '\'=1+1,"a,b",-5\r\n'); assert.deepStrictEqual(E.parseCSV('a,b\n"x, ""y""",2\r\n').rows, [{ a: 'x, "y"', b: '2' }]); });
+test('a ZIP code with fewer than 5 visitors shows no visitor counts', () => {
+  const visits = [];
+  for (const k of ['aaa', 'bbb']) for (let day = 1; day <= 5; day++) visits.push({ visit_id: k + day, visit_date: `2026-11-${String(day).padStart(2, '0')}`, person_key: k, partner_id: 'P-1', home_zip: '77306', program: 'Pantry', anonymous_visit: 'no' });
+  const d = { visits, zips: [{ zip: '77306', town: 'Conroe' }, { zip: '77365', town: 'Montgomery' }], reports: [], partners: [] };
+  const rows = E.areas(d, E.check(d, '2026-11'), {}, Object.keys(E.SIGNALS)).rows, r = rows.find(x => x.zip === '77306');
+  assert.equal(r.small, true); assert.equal(r.unique, null); assert.equal(r.often, null); assert.equal(r.frequent, null);
+  // A ZIP with no visitors at all is unknown, not zero
+  const silent = rows.find(x => x.zip === '77365'); assert.equal(silent.unique, null); assert.equal(silent.small, false);
+});

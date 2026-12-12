@@ -349,8 +349,10 @@
     for (const p of d.partners || []) sites[p.zip] = (sites[p.zip] || 0) + 1;
     const rows = areaOf(d).map(({ zip }) => {
       const v = now?.zip[zip], served = tot.zip[zip] || 0, n = sites[zip] || 0;
-      return { zip, town: town.get(zip) || '', served, unique: v?.people ?? (now ? 0 : null), often: v ? v.days / v.people : null, frequent: v ? v.frequent : null, sites: d.partners ? n : null,
-        perSite: d.partners ? served / Math.max(n, 1) : null, trend: trend.map(t => t.zip[zip]?.people || 0) };
+      // A ZIP with fewer than smallCell people shows no visitor counts at all: one or two people could be picked out.
+      const small = !!v && v.people < SET.smallCell;
+      return { zip, town: town.get(zip) || '', served, small, unique: small ? null : v?.people ?? null, often: v && !small ? v.days / v.people : null, frequent: v && !small ? v.frequent : null, sites: d.partners ? n : null,
+        perSite: d.partners ? served / Math.max(n, 1) : null, trend: trend.map(t => { const c = t.zip[zip]?.people || 0; return c >= SET.smallCell ? c : null; }) };
     });
     for (const k of Object.keys(SIGNALS)) {
       const vals = rows.map(r => r[k]).filter(v => v != null);
