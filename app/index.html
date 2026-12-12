@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Partner report checker</title>
+<meta name="claude:search" content="A working tool for checking monthly partner reports from food pantries. Drop in CSV exports and it highlights numbers that look wrong, lists missing reports, flags patterns that may be made up, ranks ZIP codes by need and prepares the totals to send. Opens with invented sample data. White page with a deep beet header and a wall of report tiles.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Blocks the page from sending anything anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data: blob:; connect-src 'none'; form-action 'none'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="band top">
+  <div class="in hero">
+    <div>
+      <p class="name">Partner report checker <select id="month" aria-label="Month"></select></p>
+      <h1 id="headline">Loading the reports</h1>
+      <dl id="figures" class="figures"></dl>
+    </div>
+    <div>
+      <div id="wall" class="wall" role="group" aria-label="One tile per partner"></div>
+      <p class="key"><span><i class="t ok"></i>Ready</span><span><i class="t check"></i>Worth a look</span><span><i class="t fix"></i>Must fix</span><span><i class="t missing"></i>Not in yet</span></p>
+    </div>
+  </div>
+</header>
+
+<section class="band files">
+  <div class="in">
+    <label id="drop" class="drop" for="file"><b>Drop this month’s CSV files here</b><span>or choose them from your computer. They stay on this computer.</span><input id="file" type="file" accept=".csv,.tsv,.txt,text/csv" multiple></label>
+    <div>
+      <p id="loaded" class="loaded"></p>
+      <p class="row"><button id="practice" class="plain">Add a made-up October to compare</button><button id="sample" class="plain">Start over with the sample</button><button id="clear" class="plain">Clear everything</button></p>
+    </div>
+    <div id="notes" aria-live="polite"></div>
+  </div>
+</section>
+
+<nav class="band tabs"><div class="in scroll" id="tabs"></div></nav>
+<main class="band"><div class="in" id="view"></div></main>
+<footer class="band"><div class="in"><p>This tool points at numbers. A person decides what each one means, and nothing is changed in Airtable or Link2Feed.</p></div></footer>
+<div id="toast" role="status"></div>
+
+<script src="engine.js"></script>
+<script src="sample-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

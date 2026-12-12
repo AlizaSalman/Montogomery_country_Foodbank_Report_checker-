@@ -1,0 +1,202 @@
+/* The page. All rules live in engine.js. */
+{
+  const E = window.Engine, $ = id => document.getElementById(id), fmt = E.fmt;
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const monthName = m => m ? MON[+m.slice(5) - 1] : '';
+  const day = iso => /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${MON[+iso.slice(5, 7) - 1].slice(0, 3)} ${+iso.slice(8)}` : iso || 'no date';
+  const plural = (n, w, ws) => `${fmt(n)} ${n === 1 ? w : ws || w + 's'}`;
+  const LEVEL = { fix: 'Must fix', check: 'Worth a look', ok: 'Ready' };
+  const DONE = { use: 'Suggestion used', keep: 'Kept as sent', ask: 'Asking the partner' };
+
+  let data = {}, names = [], sample = false, month = null, res = null, notes = [];
+  let filter = 'open', query = '', draft = null, signals = Object.keys(E.SIGNALS);
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('report-decisions') || '{}'); } catch { /* private window */ }
+  const remember = () => { try { localStorage.setItem('report-decisions', JSON.stringify(saved)); } catch { /* fine without */ } };
+
+  // A decision belongs to exact numbers. If the partner sends a corrected report, the old decision no longer applies.
+  const stamp = r => { let h = 7; for (const c of JSON.stringify([r.raw, r.zips])) h = (h * 31 + c.charCodeAt(0)) | 0; return h; };
+  const decided = r => saved[r.id]?.s === stamp(r) ? saved[r.id].d : undefined;
+  const decisions = () => Object.fromEntries(res.reports.map(r => [r.id, decided(r)]).filter(x => x[1]));
+  const isOpen = r => r.level !== 'ok' && !['use', 'keep'].includes(decided(r));
+  const state = r => ['use', 'keep'].includes(decided(r)) ? 'ok' : r.level;
+
+  /* ---------- files ---------- */
+  function add(files) {
+    for (const [name, text] of files) {
+      const f = E.readFile(name, text);
+      if (f.error) { notes.push({ bad: true, text: f.error }); continue; }
+      data[f.type] = E.mergeRows(f.type, data[f.type], f.rows);
+      names = names.filter(n => n.name !== name).concat({ name, type: f.type, rows: f.rows.length });
+    }
+  }
+  function reset() { data = {}; names = []; notes = []; month = null; draft = null; query = ''; filter = 'open'; }
+  function loadSample() { reset(); sample = true; add(window.SAMPLE.november); refresh(); }
+  async function upload(list) {
+    const files = await Promise.all([...list].map(async f => [f.name, /\.(xlsx?|pdf|docx?|numbers|png|jpe?g)$/i.test(f.name) ? null : await f.text()]));
+    const good = files.filter(f => f[1] != null), usable = good.some(f => !E.readFile(...f).error);
+    if (sample && usable) { reset(); sample = false; } else notes = [];
+    for (const f of files) if (f[1] == null) notes.push({ bad: true, text: `${f[0]} isn’t a CSV file. In Excel or Airtable, save or download it as CSV, then drop it here.` });
+    add(good); month = null; refresh();
+  }
+  const DROP = $('drop');
+  for (const ev of ['dragenter', 'dragover']) document.addEventListener(ev, e => { e.preventDefault(); DROP.classList.add('over'); });
+  for (const ev of ['dragleave', 'drop']) document.addEventListener(ev, e => { e.preventDefault(); DROP.classList.remove('over'); });
+  document.addEventListener('drop', e => { if (e.dataTransfer.files.length) upload(e.dataTransfer.files); });
+  $('file').addEventListener('change', e => { upload([...e.target.files]); e.target.value = ''; });
+  $('sample').onclick = () => { saved = {}; remember(); loadSample(); };
+  $('practice').onclick = () => { add(window.SAMPLE.october); refresh(); toast('October added. See “Made-up numbers?”'); location.hash = 'patterns'; };
+  $('clear').onclick = () => { reset(); sample = false; saved = {}; remember(); refresh(); };
+  $('month').onchange = e => { month = e.target.value; draft = null; refresh(); };
+
+  /* ---------- getting things out ---------- */
+  let timer; function toast(t) { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(timer); timer = setTimeout(() => $('toast').classList.remove('on'), 3500); }
+  async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Copying was blocked. Select the text and copy it.'); } }
+  let hosted = null; window.claude?.use?.('downloads').then(d => { hosted = d; }).catch(() => {});
+  async function save(filename, rows) {
+    const text = E.toCSV(rows);
+    if (window.claude?.use) {
+      if (!hosted) { await copy(text); return; }
+      try { await hosted.save({ filename, data: new Blob(['﻿' + text], { type: 'text/csv' }) }); } catch { toast('The file was not saved.'); }
+      return;
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv' })); a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast(`Saved ${filename}`);
+  }
+
+  /* ---------- drafts. Polite and specific; never sent from here ---------- */
+  function askDraft(r) {
+    return `Hello ${r.partner},\n\nThank you for sending your ${monthName(month)} report. Before we add it to the totals, could you check this for us?\n\n` +
+      r.flags.map(f => `- ${f.title}. ${f.why}`).join('\n') + `\n\nIf a number needs to change, reply with the right one. If it is correct as sent, just tell us that.\n\nThank you,\nMontgomery County Food Bank Programs`;
+  }
+  const remind = m => `Hello ${m.partner},\n\nWe don’t have your ${monthName(month)} ${m.kind.toLowerCase()} report yet. It was due ${day(res.due)}. Could you send it through the usual form? We need households, people, ages, veterans, ethnicity and people by ZIP code.\n\nIf you had no distribution in ${monthName(month)}, reply and tell us so we can mark it.\n\nThank you,\nMontgomery County Food Bank Programs`;
+
+  /* ---------- views ---------- */
+  const hot = r => { const m = {}; for (const f of r.flags) for (const k of f.fields) m[k] = m[k] === 'fix' ? 'fix' : f.level; return m; };
+  function card(r) {
+    const h = hot(r), fix = Object.assign({}, ...r.flags.map(f => f.fix || {})), d = decided(r);
+    const val = (k, v) => k in fix ? `<s>${fmt(v)}</s>${fmt(fix[k])}` : fmt(v);
+    const cells = [...E.COUNTS.map(f => [f, E.LABEL[f], Number.isNaN(r.n[f]) ? null : r.n[f]]), ...r.zips.map(z => ['zip:' + z.zip, 'ZIP ' + z.zip, z.people])];
+    const what = fix.exclude ? 'Leave out the copy' : Object.keys(fix).length > 1 ? 'Use the suggested numbers' : Object.keys(fix).length ? `Use ${fmt(Object.values(fix)[0])}` : '';
+    const btn = (a, t) => `<button data-act="${a}" data-id="${esc(r.id)}" aria-pressed="${d === a}">${t}</button>`;
+    return `<article class="rep" id="r-${esc(r.id)}"><header><h3>${esc(r.partner)}</h3><span class="chip ${state(r)}">${d ? DONE[d] : LEVEL[r.level]}</span><span class="dim">${esc(r.kind)}${r.date ? `, ${day(esc(r.date))}` : ''} · ${esc(r.id)} · sent ${day(esc(r.submitted))}</span></header>
+      <div class="why">${r.flags.map(f => `<h4>${esc(f.title)}</h4><p>${esc(f.why)}</p>`).join('') || '<p>Nothing looks wrong in this report.</p>'}</div>
+      <div class="cells">${cells.map(([k, l, v]) => `<div class="${h[k] || (h.zip && k.startsWith('zip:')) ? 'hot ' + (h[k] || h.zip) : ''}"><small>${esc(l)}</small><b>${val(k, v)}</b></div>`).join('')}</div>
+      ${r.flags.length ? `<div class="act"><div class="row">${r.fixable ? btn('use', what) : ''}${btn('keep', 'Keep as sent')}${btn('ask', 'Ask the partner')}</div>${draft === r.id ? `<textarea id="draft" aria-label="Draft message">${esc(askDraft(r))}</textarea><div class="row"><button class="main" data-act="copydraft">Copy message</button><span class="dim">This report stays out of the totals until you choose a number.</span></div>` : ''}</div>` : ''}</article>`;
+  }
+  const rank = { fix: 0, check: 1, ok: 2 };
+  const listed = () => res.reports.filter(r => filter === 'all' || (filter === 'open' ? isOpen(r) : r.flags.length && !isOpen(r)))
+    .filter(r => !query || `${r.partner} ${r.id} ${r.kind} ${r.zips.map(z => z.zip).join(' ')}`.toLowerCase().includes(query)).sort((a, b) => rank[a.level] - rank[b.level] || (a.id < b.id ? -1 : 1));
+  function reportList() {
+    const l = listed();
+    if (!l.length) return `<p>${query ? 'No report matches that search.' : filter === 'open' ? 'Every flagged report has a decision.' : 'Nothing here yet.'}</p>`;
+    if (filter !== 'all') return l.map(card).join('');
+    return `<div class="scroll"><table class="all"><thead><tr><th>Partner</th><th>Status</th>${E.COUNTS.map(f => `<th class="num">${E.LABEL[f]}</th>`).join('')}<th class="num">ZIP total</th></tr></thead><tbody>${l.map(r => { const h = hot(r), z = Object.keys(h).find(k => k.startsWith('zip'));
+      return `<tr><td><button class="plain" data-open="${esc(r.id)}">${esc(r.partner)}</button></td><td>${decided(r) ? DONE[decided(r)] : LEVEL[r.level]}</td>${E.COUNTS.map(f => `<td class="num ${h[f] ? 'hot ' + h[f] : ''}">${Number.isNaN(r.n[f]) ? '?' : fmt(r.n[f])}</td>`).join('')}<td class="num ${z ? 'hot ' + h[z] : ''}">${r.zipSum == null ? 'none' : fmt(r.zipSum)}</td></tr>`; }).join('')}</tbody></table></div>`;
+  }
+  const VIEWS = {
+    reports: { tab: 'Check reports', n: () => res.reports.filter(isOpen).length, html() {
+      const open = res.reports.filter(isOpen).length, done = res.reports.filter(r => r.flags.length && !isOpen(r)).length;
+      return `<h2>Reports that need a person</h2><p>Highlighted numbers don’t fit with the rest of the report. “Must fix” reports stay out of the totals until you decide.</p>
+      <div class="bar"><button data-filter="open" aria-pressed="${filter === 'open'}">To review (${open})</button><button data-filter="done" aria-pressed="${filter === 'done'}">Decided (${done})</button><button data-filter="all" aria-pressed="${filter === 'all'}">All reports (${res.reports.length})</button><input id="q" type="search" placeholder="Find a partner, report or ZIP" aria-label="Find a partner, report or ZIP" value="${esc(query)}"></div><div id="list">${reportList()}</div>`;
+    } },
+    missing: { tab: 'Who hasn’t reported', n: () => res.missing.length, html() {
+      if (!data.expected) return need('expected', 'to see who still owes a report');
+      return `<h2>${res.missing.length ? `${plural(res.missing.length, 'report is', 'reports are')} still missing` : 'Every report is in'}</h2><p>${fmt(res.owed)} were owed for ${monthName(month)}, due ${day(res.due)}. Edit a reminder here, then copy it into your own email or text.</p>
+      ${res.missing.map((m, i) => `<article class="rep"><header><h3>${esc(m.partner)}</h3><span class="dim">${esc(m.kind)}${m.short > 1 ? `, ${m.short} reports` : ''}</span></header>${m.link2feed ? '<p>This partner is on Link2Feed, so staff pull these numbers. No reminder needed.</p>' : `<div class="act"><textarea id="rem${i}" aria-label="Reminder for ${esc(m.partner)}">${esc(remind(m))}</textarea><div class="row"><button class="main" data-copy="rem${i}">Copy reminder</button></div></div>`}</article>`).join('')}
+      ${res.unexpected.length ? `<p class="note">Reported but not on the list of who owes one: ${esc(res.unexpected.join(', '))}.</p>` : ''}
+      <h2 style="margin-top:24px">${plural(res.late.length, 'report')} came in after ${day(res.due)}</h2>${res.late.length ? `<p>${[...res.late].sort((a, b) => a.submitted < b.submitted ? 1 : -1).map(r => `${esc(r.partner)} (${day(esc(r.submitted))})`).join(', ')}</p>` : ''}`;
+    } },
+    patterns: { tab: 'Made-up numbers?', n: () => res.reports.filter(r => r.flags.some(f => f.pattern)).length, html() {
+      const T = [['copied_month', 'Same as last month', 'All 11 counts match the month before', 1], ['scaled', 'Last month, scaled', 'Every count moved by the same percentage', 1], ['copied_partner', 'Same as another partner', 'Two partners share every age and ethnicity count'], ['round', 'Too many round numbers', 'More counts end in zero than chance allows'], ['one_each', 'One person per household', 'Households equal people, yet children are listed']];
+      const by = id => res.reports.filter(r => r.flags.some(f => f.id === id)), hits = res.reports.filter(r => r.flags.some(f => f.pattern));
+      return `<h2>Numbers that may have been made up</h2><p>Real counts are uneven. These five checks look for numbers that are too tidy or were copied. A match is a reason to ask, not proof: a partner may be estimating, or may have misread the form.</p>
+      <div class="tests">${T.map(([id, t, d, prior]) => `<b>${t}</b><span class="d dim">${d}</span><span>${prior && !res.prior ? `Needs ${monthName(E.prevMonth(month))}’s reports` : by(id).length ? `<b>${by(id).length} found</b>` : 'None found'}</span>`).join('')}</div>
+      ${names.some(n => n.name.startsWith('practice')) ? '<p class="note">October is a practice file we invented, with copied numbers planted in it. P-024 and P-044 did nothing wrong in the food bank’s sample.</p>' : ''}${hits.map(card).join('')}`;
+    } },
+    areas: { tab: 'Where help is needed', html() {
+      const a = E.areas(data, res, decisions(), signals), S = Object.keys(E.SIGNALS);
+      if (!a.rows.length || !a.rows.some(r => r.score != null)) return need('byzip', 'to compare areas');
+      const max = Object.fromEntries(S.map(k => [k, Math.max(...a.rows.map(r => r[k] || 0), 1e-9)])), top = a.rows.slice(0, 3);
+      const show = { served: r => fmt(r.served), often: r => r.often == null ? 'none' : r.often.toFixed(2), perSite: r => r.sites === 0 ? 'No site' : r.perSite == null ? 'none' : fmt(Math.round(r.perSite)) };
+      const none = a.rows.filter(r => r.sites === 0 && (r.served || r.unique)), freq = a.rows.filter(r => r.frequent >= E.SET.smallCell).sort((x, y) => y.frequent / y.unique - x.frequent / x.unique), fm = freq.length ? freq[0].frequent / freq[0].unique : 1, hidden = a.rows.filter(r => r.frequent != null && r.frequent < E.SET.smallCell);
+      return `<h2>ZIP codes that stand out for need</h2><p>We line up the ZIP codes on each ticked signal, from lowest to highest, and average their places. Untick a signal to see how the order changes.</p>
+      <div class="three">${top.map(r => `<div><b>${esc(r.zip)}</b>${esc(r.town)}<p>${[`${fmt(r.served)} people served`, r.often && `${r.often.toFixed(1)} visit days each`, r.sites != null && (r.sites ? plural(r.sites, 'partner site') : 'no partner site')].filter(Boolean).join(', ')}</p></div>`).join('')}</div>
+      <div class="zips"><div class="h">ZIP code</div>${S.map(k => `<div class="h"><label title="${E.SIGNALS[k].help}"><input type="checkbox" id="s-${k}" data-signal="${k}" ${signals.includes(k) ? 'checked' : ''}>${E.SIGNALS[k].label}</label></div>`).join('')}<div class="h u">Different people</div>
+      ${a.rows.map(r => `<div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div>${S.map(k => `<div class="mb">${r.sites === 0 && k === 'perSite' ? '' : `<i style="width:${(60 * (r[k] || 0) / max[k]).toFixed(1)}%"></i>`}<span>${show[k](r)}</span></div>`).join('')}<div class="u">${r.unique == null ? 'none' : fmt(r.unique)}</div>`).join('')}</div>
+      <p style="margin-top:16px" class="dim">People served comes from form reports and can count someone more than once.${a.heldOut ? ` ${plural(a.heldOut, 'report')} still waiting for a decision ${a.heldOut === 1 ? 'is' : 'are'} left out, so the order may shift.` : ''}${a.noZip ? ` ${plural(a.noZip, 'report')} came without ZIP codes, mostly from Link2Feed.` : ''} A ZIP code can also look quiet because people there can’t reach a pantry.</p>
+      ${none.length ? `<p class="note">No partner site on the list: ${none.map(r => `${esc(r.zip)} ${esc(r.town)}, where ${fmt(r.unique)} different people still visited a pantry somewhere`).join('; ')}.</p>` : ''}
+      ${a.now ? `<div class="two"><section><h2>Where people come back most often</h2><p>Share of people who visited on ${E.SET.frequentDays} or more days in ${monthName(month)}.</p>${freq.map(r => `<div class="zips" style="grid-template-columns:120px minmax(0,1fr)"><div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div><div class="mb" style="flex-direction:row;align-items:center!important"><i style="width:${(45 * r.frequent / r.unique / fm).toFixed(1)}%"></i><span>${Math.round(100 * r.frequent / r.unique)}% (${r.frequent} people)</span></div></div>`).join('')}${hidden.length ? `<p class="dim" style="margin-top:12px">Not shown because fewer than ${E.SET.smallCell} people did: ${hidden.map(r => esc(r.zip)).join(', ')}. Groups that small could point to a person.</p>` : ''}</section>
+      <section><h2>${fmt(a.now.people)} different people, ${fmt(a.now.records)} visit records</h2><p>Each random key is counted once for the month, under the ZIP code it gave most often. Two records on the same day count as one visit day.</p><table><tbody>
+      <tr><td>Anonymous records, which can’t be counted once</td><td class="num">${fmt(a.now.anonymous)}</td></tr><tr><td>People with no ZIP code on any visit</td><td class="num">${fmt(a.now.noZip)}</td></tr><tr><td>Possible double entries: same person, day, partner and program</td><td class="num">${fmt(a.now.doubles)}</td></tr></tbody></table><p class="dim" style="margin-top:12px">The visit file covers ${new Set(data.visits.map(v => v.partner_id)).size} partners, so these are not county totals.</p></section></div>` : need('visits', 'to count each person once')}`;
+    } },
+    send: { tab: 'Totals to send', html() {
+      const t = E.totals(res, decisions()), nm = E.nextMonth(month), d = n => `${MON[+nm.slice(5) - 1].slice(0, 3)} ${n}`, z = Object.values(t.zip).reduce((a, b) => a + b, 0);
+      return `<h2>${monthName(month)} totals</h2>${t.waiting.length ? `<p class="note bad">Not final: ${plural(t.waiting.length, 'report is', 'reports are')} waiting for a decision and left out of these totals. ${t.waiting.map(i => esc(res.reports.find(r => r.id === i).partner)).join(', ')}.</p>` : '<p class="note">Every report that had to be fixed has a decision.</p>'}${res.missing.length ? `<p>${plural(res.missing.length, 'partner report')} not in yet: ${esc(res.missing.map(m => m.partner).join(', '))}.</p>` : ''}
+      <div class="row" style="margin:16px 0"><button class="main" data-save="totals">Totals for leadership (${d(8)}) and Houston’s survey (${d(10)})</button><button class="main" data-save="zip">ZIP file for Houston (${d(15)})</button><button data-save="flags">Flag list with reasons</button></div>
+      <div class="two"><section><h3>${plural(t.counted, 'report')} counted</h3><table><tbody>${E.COUNTS.map(f => `<tr><td>${E.LABEL[f]}</td><td class="num">${fmt(t.ready[f])}</td></tr>`).join('')}</tbody></table></section>
+      <section><h3>By kind of report</h3><table><thead><tr><th></th><th class="num">Reports</th><th class="num">Households</th><th class="num">People</th></tr></thead><tbody>${Object.entries(t.byKind).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${fmt(v.reports)}</td><td class="num">${fmt(v.households)}</td><td class="num">${fmt(v.people)}</td></tr>`).join('')}</tbody></table>
+      <p style="margin-top:20px">The ZIP file has ${fmt(z)} people from ${plural(t.zipReports, 'report')}. ${t.noZip ? `${plural(t.noZip, 'counted report')} came without ZIP codes. Add those from Link2Feed before sending.` : ''}</p>${t.zipMismatch.length ? `<p class="note">ZIP codes still don’t match the total on ${esc(t.zipMismatch.join(', '))}, which you kept as sent.</p>` : ''}</section></div>`;
+    } }
+  };
+  const need = (type, why) => `<p class="note">Add the “${E.TYPES[type].name}” file ${why}.</p>`;
+
+  const SAVE = {
+    totals() { const t = E.totals(res, decisions()); save(`totals-${month}.csv`, [['measure', 'total'], ['reports_counted', t.counted], ['reports_waiting_for_decision', t.waiting.length], ['reports_missing', res.missing.length], ...E.COUNTS.map(f => [f, t.ready[f]])]); },
+    zip() { const t = E.totals(res, decisions()), town = new Map((data.zips || []).map(z => [z.zip, z.town])); save(`people-by-zip-${month}.csv`, [['reporting_month', 'zip', 'town', 'people'], ...Object.keys(t.zip).sort().map(z => [month, z, data.zips ? town.get(z) || 'outside service area' : '', t.zip[z]])]); },
+    flags() { save(`flags-${month}.csv`, [['report_id', 'partner_id', 'level', 'what', 'why', 'suggestion', 'decision'], ...res.reports.flatMap(r => r.flags.map(f => [r.id, r.partner, LEVEL[f.level], f.title, f.why, f.fix ? Object.entries(f.fix).map(([k, v]) => k === 'exclude' ? 'leave out' : `${k} = ${v}`).join('; ') : '', DONE[decided(r)] || 'open']))]); }
+  };
+
+  /* ---------- drawing ---------- */
+  function frame() {
+    const t = E.totals(res, decisions()), f = res.reports.filter(r => r.level === 'fix' && state(r) !== 'ok').length;
+    $('headline').textContent = !res.reports.length ? 'Drop in the monthly reports to start' : f ? `${f} of ${res.reports.length} reports need a fix before ${monthName(month)} goes out` : `${monthName(month)}’s ${res.reports.length} reports are ready${res.missing.length ? `, ${res.missing.length} still missing` : ''}`;
+    $('figures').innerHTML = !res.reports.length ? '' : [['People, as sent in', fmt(t.sent.people)], ['People, checked so far', fmt(t.ready.total_individuals)], ['Worth a look', fmt(res.reports.filter(r => state(r) === 'check').length)], ['Reports missing', data.expected ? fmt(res.missing.length) : 'unknown']].map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
+    const worst = new Map(); for (const r of res.reports) { const o = worst.get(r.partner); if (!o || rank[state(r)] < rank[state(o)]) worst.set(r.partner, r); }
+    const all = [...new Set([...worst.keys(), ...res.missing.map(m => m.partner)])].sort();
+    $('wall').innerHTML = all.map(p => { const r = worst.get(p), s = r ? state(r) : 'missing', l = r ? LEVEL[s] : 'Not in yet'; return `<button class="${s}" ${r ? `data-open="${esc(r.id)}"` : 'data-go="missing"'} title="${esc(p)}: ${l}" aria-label="${esc(p)}: ${l}">${esc(p.replace(/^P-/, ''))}</button>`; }).join('');
+    document.querySelector('.key').hidden = !all.length;
+    $('loaded').innerHTML = names.length ? `${sample ? '<b>Showing the invented sample data.</b> ' : ''}${names.map(n => `${E.TYPES[n.type].name} (${fmt(n.rows)} rows)`).join(', ')}` : 'No files loaded.';
+    $('practice').hidden = !sample || names.some(n => n.name.startsWith('practice'));
+    $('notes').innerHTML = notes.map(n => `<p class="note ${n.bad ? 'bad' : ''}">${esc(n.text)}</p>`).join('');
+  }
+  function view() {
+    const at = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'reports';
+    $('tabs').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<a href="#${k}" ${k === at ? 'aria-current="page"' : ''}>${v.tab}${v.n && res.reports.length ? ` <span>${v.n()}</span>` : ''}</a>`).join('');
+    $('view').innerHTML = res.reports.length ? VIEWS[at].html() : '<h2>Nothing to check yet</h2><p>Start with the monthly reports file. Add the ZIP code file, the list of who owes a report, the visits and the partner list to switch on the other tabs.</p>';
+  }
+  function refresh() {
+    const ms = E.months(data); if (!ms.includes(month)) month = ms.at(-1) || null;
+    $('month').innerHTML = ms.map(m => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)} ${m.slice(0, 4)}</option>`).join(''); $('month').hidden = !ms.length;
+    res = month ? E.check(data, month) : { reports: [], missing: [], late: [], unexpected: [], prior: 0 };
+    if (data.reports && !month) notes.push({ bad: true, text: 'The reports need a reporting_month like 2026-11.' });
+    frame(); view();
+  }
+  function open(id) {
+    const r = res.reports.find(x => x.id === id); query = r.partner.toLowerCase(); filter = isOpen(r) ? 'open' : r.flags.length ? 'done' : 'all';
+    if (filter === 'all') { if (location.hash !== '#reports') history.replaceState(null, '', '#reports'); view(); $('list').innerHTML = card(r); } else { if (location.hash !== '#reports') history.replaceState(null, '', '#reports'); view(); }
+    $('tabs').scrollIntoView({ block: 'start' });
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+    if (d.act === 'copydraft') copy($('draft').value);
+    else if (d.act) {
+      const r = res.reports.find(x => x.id === d.id), again = decided(r) === d.act;
+      if (again) delete saved[r.id]; else saved[r.id] = { d: d.act, s: stamp(r) };
+      draft = d.act === 'ask' && !again ? r.id : null; remember(); const y = scrollY; frame(); view(); scrollTo(0, y);
+      toast(again ? 'Decision undone' : d.act === 'ask' ? 'Message drafted. Copy it when it’s ready.' : `${r.partner}: ${DONE[d.act].toLowerCase()}. Undo it under “Decided”.`);
+    }
+    else if (d.filter) { filter = d.filter; query = ''; view(); }
+    else if (d.open) open(d.open);
+    else if (d.go) { location.hash = d.go; $('tabs').scrollIntoView({ block: 'start' }); }
+    else if (d.copy) copy($(d.copy).value);
+    else if (d.save) SAVE[d.save]();
+  });
+  document.addEventListener('input', e => {
+    if (e.target.id === 'q') { query = e.target.value.trim().toLowerCase(); $('list').innerHTML = reportList(); }
+    if (e.target.dataset.signal) { const k = e.target.dataset.signal, next = signals.includes(k) ? signals.filter(s => s !== k) : [...signals, k]; if (next.length) signals = next; else toast('Keep at least one signal ticked.'); view(); $('s-' + k).focus(); }
+  });
+  addEventListener('hashchange', view);
+  loadSample();
+}
