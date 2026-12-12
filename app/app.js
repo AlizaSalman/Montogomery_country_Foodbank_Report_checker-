@@ -11,7 +11,7 @@
 
   let data = {}, names = [], sample = false, month = null, res = null, notes = [];
   let filter = 'open', query = '', draft = null, signals = Object.keys(E.SIGNALS);
-  let saved = {}, online = false, me = null, log = [], roles = [];
+  let saved = {}, online = false, who = null, log = [], roles = [];
   try { saved = JSON.parse(localStorage.getItem('report-decisions') || '{}'); } catch { /* private window */ }
   // Hosted (signed in on the server): decisions are shared. Opened as a file: they stay on this computer.
   const remember = () => { if (online) return; try { localStorage.setItem('report-decisions', JSON.stringify(saved)); } catch { /* fine without */ } };
@@ -71,7 +71,26 @@
     return `Hello ${r.partner},\n\nThank you for sending your ${monthName(month)} report. Before we add it to the totals, could you check this for us?\n\n` +
       r.flags.map(f => `- ${f.title}. ${f.why}`).join('\n') + `\n\nIf a number needs to change, reply with the right one. If it is correct as sent, just tell us that.\n\nThank you,\nMontgomery County Food Bank Programs`;
   }
-  const remind = m => `Hello ${m.partner},\n\nWe don’t have your ${monthName(month)} ${m.kind.toLowerCase()} report yet. It was due ${day(res.due)}. Could you send it through the usual form? We need households, people, ages, veterans, ethnicity and people by ZIP code.\n\nIf you had no distribution in ${monthName(month)}, reply and tell us so we can mark it.\n\nThank you,\nMontgomery County Food Bank Programs`;
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  let asOf = today(), me = '', called = {}, quiet = false;
+  try { me = localStorage.getItem('report-sender') || ''; called = JSON.parse(localStorage.getItem('report-calls') || '{}'); } catch { /* private window */ }
+  const STEPS = { email: ['3 days late', 'Gentle email'], text: ['1 week late', 'Text message'], call: ['More than 2 weeks late', 'Phone call'] };
+  const sign = () => `${me ? me + '\n' : ''}Montgomery County Food Bank Programs`;
+  const callKey = m => `${month}|${m.partner}`;
+  const toCall = () => res.missing.filter(m => !m.link2feed && !called[callKey(m)] && E.urgency(res.due, asOf).step === 'call');
+  const subject = m => `A friendly reminder: ${m.partner}’s ${monthName(month)} report`;
+  function remind(m, step) {
+    const days = E.urgency(res.due, asOf).days, kind = `${monthName(month)} ${m.kind.toLowerCase()} report`.replace('  ', ' ');
+    if (step === 'text') return `Hi ${m.partner}, this is ${me ? me + ' from' : ''} Montgomery County Food Bank. We still need your ${kind}, due ${day(res.due)}. Could you send it today or tomorrow? If you’re stuck, reply here and I’ll help.`.replace('is  ', 'is ');
+    if (step === 'call') return `- Say who you are, and ask how things are going at ${m.partner}.\n- Their ${kind} was due ${day(res.due)} and is ${days} days late.\n- Ask what is holding it up: the form, the counts, or someone being away?\n- Offer to fill it in together on the phone: households, people, ages, veterans, ethnicity and ZIP codes.\n- If they had no distribution in ${monthName(month)}, note that instead.\n- Agree on a day they will send it.`;
+    return `Hello ${m.partner} team,\n\nThank you for all you do for our neighbors. This is a friendly reminder that we don’t have your ${kind} yet. It was due ${day(res.due)}, and we know how busy things get.\n\nWhen you have a few minutes, could you send it through the usual form? We need households, people, ages, veterans, ethnicity and people by ZIP code.\n\nIf you had no distribution in ${monthName(month)}, or if anything is making the report hard to finish, just reply and I’ll help.\n\nThank you,\n${sign()}`;
+  }
+  function popCalls() {
+    const l = quiet || !res.due ? [] : toCall(), box = $('calls');
+    if (!l.length) { if (box.open) box.close(); return; }
+    $('calllist').innerHTML = l.map(m => `<section><h3>Call ${esc(m.partner)}</h3><p class="dim">${esc(m.kind)} report, ${E.urgency(res.due, asOf).days} days late</p><ul>${remind(m, 'call').split('\n').map(t => `<li>${esc(t.slice(2))}</li>`).join('')}</ul><button class="main" data-called="${esc(m.partner)}">I called them</button></section>`).join('');
+    if (!box.open) box.showModal();
+  }
 
   /* ---------- views ---------- */
   const hot = r => { const m = {}; for (const f of r.flags) for (const k of f.fields) m[k] = m[k] === 'fix' ? 'fix' : f.level; return m; };
@@ -126,8 +145,18 @@
     } },
     missing: { tab: 'Who hasn’t reported', n: () => res.missing.length, html() {
       if (!data.expected) return need('expected', 'to see who still owes a report');
-      return `<h2>${res.missing.length ? `${plural(res.missing.length, 'report is', 'reports are')} still missing` : 'Every report is in'}</h2><p>${fmt(res.owed)} were owed for ${monthName(month)}, due ${day(res.due)}. Edit a reminder here, then copy it into your own email or text.</p>
-      ${res.missing.map((m, i) => `<article class="rep"><header><h3>${esc(m.partner)}</h3><span class="dim">${esc(m.kind)}${m.short > 1 ? `, ${m.short} reports` : ''}</span></header>${m.link2feed ? '<p>This partner is on Link2Feed, so staff pull these numbers. No reminder needed.</p>' : `<div class="act"><textarea id="rem${i}" aria-label="Reminder for ${esc(m.partner)}">${esc(remind(m))}</textarea><div class="row"><button class="main" data-copy="rem${i}">Copy reminder</button></div></div>`}</article>`).join('')}
+      const u = E.urgency(res.due, asOf), one = m => {
+        const head = `<header><h3>${esc(m.partner)}</h3>${m.link2feed || u.step === 'wait' ? '' : `<span class="chip ${u.step === 'email' ? '' : u.step === 'text' ? 'check' : 'fix'}">${STEPS[u.step][1]}</span>`}<span class="dim">${esc(m.kind)}${m.short > 1 ? `, ${m.short} reports` : ''}${u.days > 0 ? `, ${plural(u.days, 'day')} late` : ''}</span></header>`;
+        if (m.link2feed) return head + '<p>This partner is on Link2Feed, so staff pull these numbers. No reminder needed.</p>';
+        if (u.step === 'wait') return head + `<p>${u.days > 0 ? `The first reminder is due at ${E.SET.emailAfter} days late.` : 'Not late yet.'}</p>`;
+        const id = 'rem-' + m.partner, msg = remind(m, u.step), done = called[callKey(m)];
+        if (u.step === 'call') return head + `<div class="act"><ul>${msg.split('\n').map(t => `<li>${esc(t.slice(2))}</li>`).join('')}</ul><div class="row"><button class="${done ? '' : 'main'}" data-called="${esc(m.partner)}">${done ? `Called ${day(done)}. Undo` : 'I called them'}</button></div></div>`;
+        return head + `<div class="act">${u.step === 'email' ? `<p><b>Subject:</b> ${esc(subject(m))}</p>` : ''}<textarea id="${esc(id)}" ${u.step === 'text' ? 'class="short"' : ''} aria-label="Reminder for ${esc(m.partner)}">${esc(msg)}</textarea><div class="row"><button class="main" data-copy="${esc(id)}">Copy ${u.step === 'email' ? 'email' : 'text'}</button><button data-compose="${u.step}" data-partner="${esc(m.partner)}">Open in ${u.step === 'email' ? 'email' : 'Messages'}</button></div></div>`;
+      };
+      return `<h2>${res.missing.length ? `${plural(res.missing.length, 'report is', 'reports are')} still missing` : 'Every report is in'}</h2><p>${fmt(res.owed)} were owed for ${monthName(month)}, due ${day(res.due)}. The reminder gets firmer the later a report is. You can edit it, and you send it yourself.</p>
+      <ol class="steps">${Object.entries(STEPS).map(([k, [when, what]]) => `<li ${k === u.step ? 'aria-current="step"' : ''}><b>${what}</b>${when}</li>`).join('')}</ol>
+      <div class="bar"><label>Your name, for the sign-off<input id="me" autocomplete="name" value="${esc(me)}"></label><label>Show reminders as of<input id="asof" type="date" value="${asOf}"></label></div>
+      ${res.missing.map(m => `<article class="rep">${one(m)}</article>`).join('')}
       ${res.unexpected.length ? `<p class="note">Reported but not on the list of who owes one: ${esc(res.unexpected.join(', '))}.</p>` : ''}
       <h2 style="margin-top:24px">${plural(res.late.length, 'report')} came in after ${day(res.due)}</h2>${res.late.length ? `<p>${[...res.late].sort((a, b) => a.submitted < b.submitted ? 1 : -1).map(r => `${esc(r.partner)} (${day(esc(r.submitted))})`).join(', ')}</p>` : ''}`;
     } },
@@ -198,7 +227,7 @@
     $('month').innerHTML = ms.map(m => `<option value="${m}" ${m === month ? 'selected' : ''}>${monthName(m)} ${m.slice(0, 4)}</option>`).join(''); $('month').hidden = !ms.length;
     res = month ? E.check(data, month) : { reports: [], missing: [], late: [], unexpected: [], prior: 0 };
     if (data.reports && !month) notes.push({ bad: true, text: 'The reports need a reporting_month like 2026-11.' });
-    frame(); view();
+    frame(); view(); popCalls();
   }
   function open(id) {
     const r = res.reports.find(x => x.id === id); query = r.partner.toLowerCase(); filter = isOpen(r) ? 'open' : r.flags.length ? 'done' : 'all';
@@ -221,12 +250,27 @@
     else if (d.go) { location.hash = d.go; $('tabs').scrollIntoView({ block: 'start' }); }
     else if (d.copy) copy($(d.copy).value);
     else if (d.save) SAVE[d.save]();
+    else if (d.compose) {
+      const m = res.missing.find(x => x.partner === d.partner), text = encodeURIComponent($('rem-' + d.partner).value);
+      location.href = d.compose === 'email' ? `mailto:?subject=${encodeURIComponent(subject(m))}&body=${text}` : `sms:?&body=${text}`;
+    }
+    else if (d.called) {
+      const k = `${month}|${d.called}`; if (called[k]) delete called[k]; else called[k] = today();
+      try { localStorage.setItem('report-calls', JSON.stringify(called)); } catch { /* fine without */ }
+      popCalls(); view();
+    }
+    else if (b.id === 'later') { quiet = true; $('calls').close(); }
   });
   document.addEventListener('input', e => {
     if (e.target.id === 'q') { query = e.target.value.trim().toLowerCase(); $('list').innerHTML = reportList(); }
     if (e.target.dataset.signal) { const k = e.target.dataset.signal, next = signals.includes(k) ? signals.filter(s => s !== k) : [...signals, k]; if (next.length) signals = next; else toast('Keep at least one signal ticked.'); view(); $('s-' + k).focus(); }
   });
+  document.addEventListener('change', e => {
+    if (e.target.id === 'me') { me = e.target.value.trim(); try { localStorage.setItem('report-sender', me); } catch { /* fine without */ } view(); }
+    if (e.target.id === 'asof') { asOf = e.target.value || today(); quiet = false; view(); popCalls(); }
+  });
+  $('calls').addEventListener('cancel', () => { quiet = true; });
   addEventListener('hashchange', view);
   // Ask the server who is signed in and what has been decided. If there is no server, carry on from this computer.
-  fetch('/api/state').then(r => r.ok ? r.json() : null).then(s => { if (s) { online = true; me = s.me; roles = s.roles || []; saved = s.decisions || {}; log = s.log || []; } }).catch(() => {}).finally(loadSample);
+  fetch('/api/state').then(r => r.ok ? r.json() : null).then(s => { if (s) { online = true; who = s.me; roles = s.roles || []; saved = s.decisions || {}; log = s.log || []; } }).catch(() => {}).finally(loadSample);
 }

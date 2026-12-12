@@ -12,6 +12,7 @@
   // Thresholds staff may want to tune. Every one of these is our starting guess, not food bank policy.
   const SET = {
     dueDay: 3,               // reports due on this day of the next month
+    emailAfter: 3, textAfter: 7, callAfter: 15, // days late: 3 = gentle email, 7 = text, more than 14 = call
     maxPeoplePerHousehold: 8,
     usualLow: 0.5, usualHigh: 2,     // households against the partner's usual size
     changeCheck: 0.5, changeFix: 2,  // change from last month: +/-50% check, +200% must fix
@@ -278,6 +279,12 @@
     };
   }
 
+  // How hard to chase a missing report, from how many days late it is. Dates are YYYY-MM-DD.
+  function urgency(due, today) {
+    const n = s => Date.UTC(+s.slice(0, 4), s.slice(5, 7) - 1, +s.slice(8)) / 864e5, days = Math.round(n(today) - n(due));
+    return { days, step: days >= SET.callAfter ? 'call' : days >= SET.textAfter ? 'text' : days >= SET.emailAfter ? 'email' : 'wait' };
+  }
+
   /* ---------- what is ready to send ---------- */
   // decisions: { report_id: 'use' | 'keep' | 'ask' }. A report that must be fixed stays out of every total until a person decides.
   function settle(r, decision) {
@@ -363,6 +370,6 @@
     return rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
   }
 
-  const Engine = { COUNTY, areaOf, AGES, ETHS, COUNTS, LABEL, SET, TYPES, SIGNALS, fmt, parseCSV, readFile, mergeRows, months, check, settle, totals, reach, areas, toCSV, nextMonth, prevMonth, roundChance };
+  const Engine = { COUNTY, areaOf, AGES, ETHS, COUNTS, LABEL, SET, TYPES, SIGNALS, fmt, parseCSV, readFile, mergeRows, months, check, settle, totals, reach, areas, toCSV, nextMonth, prevMonth, roundChance, urgency };
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine; else root.Engine = Engine;
 })(typeof window !== 'undefined' ? window : globalThis);

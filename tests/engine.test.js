@@ -37,6 +37,10 @@ test('Montgomery County only, even without a ZIP code file', () => {
   const r = E.check(far, '2026-11'); assert.deepStrictEqual(r.away, ['P-001']); assert.equal(r.reports.length, 89); assert.equal(r.owed, 91); assert.equal(r.missing.length, 3);
   assert.equal(E.areas(d, res, {}, Object.keys(E.SIGNALS)).rows.length, 21);
 });
+test('reminders get firmer with time', () => {
+  const at = d => E.urgency('2026-12-03', d).step;
+  assert.deepStrictEqual(['2026-12-03', '2026-12-05', '2026-12-06', '2026-12-09', '2026-12-10', '2026-12-17', '2026-12-18', '2027-01-05'].map(at), ['wait', 'wait', 'email', 'email', 'text', 'text', 'call', 'call']);
+});
 test('a clean report has no flags', () => assert.deepStrictEqual(one(row()).reports[0].flags, []));
 test('made-up-number patterns', () => {
   const has = (r, id) => r.reports.some(x => x.flags.some(f => f.id === id));
