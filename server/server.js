@@ -42,7 +42,7 @@ function who(req) {
 
 /* ---------- pages ---------- */
 const APP = path.join(__dirname, '../app');
-const FILES = { '/app.js': 'text/javascript', '/engine.js': 'text/javascript', '/sample-data.js': 'text/javascript', '/style.css': 'text/css' };
+const FILES = { '/app.js': 'text/javascript', '/engine.js': 'text/javascript', '/sample-data.js': 'text/javascript', '/map-data.js': 'text/javascript', '/style.css': 'text/css' };
 const HEAD = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"

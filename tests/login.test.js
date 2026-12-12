@@ -10,7 +10,7 @@ test.before(async () => { child = spawn('node', [S], { env }); await new Promise
 test.after(() => { child.kill(); fs.rmSync(dir, { recursive: true }); });
 
 test('nothing is served without signing in', async () => {
-  for (const p of ['/', '/app.js', '/engine.js', '/sample-data.js', '/style.css', '/private/users.json', '/../private/users.json', '/constructor']) {
+  for (const p of ['/', '/app.js', '/engine.js', '/sample-data.js', '/map-data.js', '/style.css', '/private/users.json', '/../private/users.json', '/constructor']) {
     const r = await get(p, 'session=' + 'a'.repeat(64)); assert.equal(r.status, 303, p); assert.equal(r.headers.get('location'), '/login'); assert.equal(await r.text(), '');
   }
   assert.match(await (await get('/login')).text(), /Staff sign in/);

@@ -154,7 +154,7 @@
           s ? [s.key] : fields, s ? { [s.key]: s.now } : null);
       }
     }
-    if (n.veterans == null) add('blank_vet', 'check', 'Veterans left blank', 'Ask the partner whether this is zero or was skipped.', ['veterans']);
+    if (n.veterans == null) add('blank_vet', 'check', 'Veterans left blank', `The veterans count is blank; the report lists ${fmt(P)} people. Ask the partner whether this is zero or was skipped.`, ['veterans']);
     else if (age.any && !age.blank.length && n.veterans > n.age_18_64 + n.age_65_plus) add('vets', 'fix', 'More veterans than adults', `${fmt(n.veterans)} veterans, but only ${fmt(n.age_18_64 + n.age_65_plus)} adults.`, ['veterans']);
 
     if (zip != null && zip !== total) {
@@ -264,7 +264,10 @@
       const must = r.flags.filter(f => f.level === 'fix');
       r.fixable = r.flags.some(f => f.fix) && must.every(f => f.fix);
     }
-    return { month, reports, prior: prior.length, away: [...away].sort(), ...chase(d, month, reports) };
+    // Show the partner's name next to its ID wherever a flag mentions one.
+    const names = Object.fromEntries((d.partners || []).map(p => [p.partner_id, p.label || p.partner_name || p.agency_name]).filter(x => x[1]));
+    for (const r of reports) for (const f of r.flags) f.why = f.why.replace(/\bP-\d+\b/g, id => names[id] ? `${names[id]} (${id})` : id);
+    return { month, names, reports, prior: prior.length, away: [...away].sort(), ...chase(d, month, reports) };
   }
 
   function chase(d, month, reports) {

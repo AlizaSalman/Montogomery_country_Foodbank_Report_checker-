@@ -41,6 +41,11 @@ test('reminders get firmer with time', () => {
   const at = d => E.urgency('2026-12-03', d).step;
   assert.deepStrictEqual(['2026-12-03', '2026-12-05', '2026-12-06', '2026-12-09', '2026-12-10', '2026-12-17', '2026-12-18', '2027-01-05'].map(at), ['wait', 'wait', 'email', 'email', 'text', 'text', 'call', 'call']);
 });
+test('flags carry partner names with IDs, a sentence and numbers', () => {
+  assert.equal(res.names['P-051'], 'Partner 051');
+  for (const r of res.reports) for (const f of r.flags) assert.match(f.why, /\d.*\./, `${r.id} ${f.id}`);
+  assert.match(res.reports.find(r => r.id === 'R30151').flags[0].why, /Partner 051 \(P-051\)/);
+});
 test('a clean report has no flags', () => assert.deepStrictEqual(one(row()).reports[0].flags, []));
 test('made-up-number patterns', () => {
   const has = (r, id) => r.reports.some(x => x.flags.some(f => f.id === id));
