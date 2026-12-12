@@ -11,9 +11,10 @@
 
   let data = {}, names = [], sample = false, month = null, res = null, notes = [];
   let filter = 'open', query = '', draft = null, signals = Object.keys(E.SIGNALS);
-  let saved = {};
+  let saved = {}, online = false, me = null, log = [], roles = [];
   try { saved = JSON.parse(localStorage.getItem('report-decisions') || '{}'); } catch { /* private window */ }
-  const remember = () => { try { localStorage.setItem('report-decisions', JSON.stringify(saved)); } catch { /* fine without */ } };
+  // Hosted (signed in on the server): decisions are shared. Opened as a file: they stay on this computer.
+  const remember = () => { if (online) return; try { localStorage.setItem('report-decisions', JSON.stringify(saved)); } catch { /* fine without */ } };
 
   // A decision belongs to exact numbers. If the partner sends a corrected report, the old decision no longer applies.
   const stamp = r => { let h = 7; for (const c of JSON.stringify([r.raw, r.zips])) h = (h * 31 + c.charCodeAt(0)) | 0; return h; };
@@ -45,9 +46,9 @@
   for (const ev of ['dragleave', 'drop']) document.addEventListener(ev, e => { e.preventDefault(); DROP.classList.remove('over'); });
   document.addEventListener('drop', e => { if (e.dataTransfer.files.length) upload(e.dataTransfer.files); });
   $('file').addEventListener('change', e => { upload([...e.target.files]); e.target.value = ''; });
-  $('sample').onclick = () => { saved = {}; remember(); loadSample(); };
+  $('sample').onclick = () => { if (!online) { saved = {}; remember(); } loadSample(); };
   $('practice').onclick = () => { add(window.SAMPLE.october); refresh(); toast('October added. See “Made-up numbers?”'); location.hash = 'patterns'; };
-  $('clear').onclick = () => { reset(); sample = false; saved = {}; remember(); refresh(); };
+  $('clear').onclick = () => { reset(); sample = false; if (!online) { saved = {}; remember(); } refresh(); };
   $('month').onchange = e => { month = e.target.value; draft = null; refresh(); };
 
   /* ---------- getting things out ---------- */
@@ -74,7 +75,29 @@
 
   /* ---------- views ---------- */
   const hot = r => { const m = {}; for (const f of r.flags) for (const k of f.fields) m[k] = m[k] === 'fix' ? 'fix' : f.level; return m; };
-  function card(r) {
+  // The next-step form: owner role, due date and the next action, shared with everyone signed in.
+  function nextForm(r) {
+    if (!online || !(r.flags.length || decided(r))) return '';
+    const s = saved[r.id] || {}, opt = roles.map(x => `<option ${x === s.owner ? 'selected' : ''}>${esc(x)}</option>`).join('');
+    return `<div class="act next" data-report="${esc(r.id)}"><div class="row"><label>Owner <select data-field="owner"><option value="">Nobody yet</option>${opt}</select></label><label>Due <input type="date" data-field="due" value="${esc(s.due || '')}"></label></div><label class="wide">Next step <input data-field="next" maxlength="300" value="${esc(s.next || '')}"></label><div class="row"><button data-act="next" data-id="${esc(r.id)}">Save next step</button><span class="dim">${s.edited_by ? `Last changed by ${esc(s.edited_by)}` : ''}</span></div></div>`;
+  }
+  // Writes one change to the shared log. Returns false (and says why) if the server refuses it.
+  async function post(r, fields) {
+    // v is the version of this report the page last saw. The server refuses the save if someone changed it since.
+    const out = await fetch('/api/decide', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ report_id: r.id, s: stamp(r), v: saved[r.id]?.v || 0, ...fields }) });
+    const j = await out.json().catch(() => ({}));
+    if (j.decisions) { saved = j.decisions; log = j.log; }
+    if (!out.ok) { toast(j.error || 'Not saved. Try again.'); if (out.status === 409) refresh(); return false; }
+    return true;
+  }
+  async function saveNext(id) {
+    const r = res.reports.find(x => x.id === id), box = document.querySelector(`.next[data-report="${CSS.escape(id)}"]`);
+    if (!r || !box) return;
+    const v = f => box.querySelector(`[data-field="${f}"]`).value;
+    if (await post(r, { owner: v('owner'), due: v('due'), next: v('next') })) { refresh(); toast('Next step saved.'); }
+  }
+  const card = r => cardBase(r).replace(/<\/article>$/, nextForm(r) + '</article>');
+  function cardBase(r) {
     const h = hot(r), fix = Object.assign({}, ...r.flags.map(f => f.fix || {})), d = decided(r);
     const val = (k, v) => k in fix ? `<s>${fmt(v)}</s>${fmt(fix[k])}` : fmt(v);
     const cells = [...E.COUNTS.map(f => [f, E.LABEL[f], Number.isNaN(r.n[f]) ? null : r.n[f]]), ...r.zips.map(z => ['zip:' + z.zip, 'ZIP ' + z.zip, z.people])];
@@ -120,16 +143,20 @@
       if (!a.rows.length || !a.rows.some(r => r.score != null)) return need('byzip', 'to compare areas');
       const max = Object.fromEntries(S.map(k => [k, Math.max(...a.rows.map(r => r[k] || 0), 1e-9)])), top = a.rows.slice(0, 3);
       const show = { served: r => fmt(r.served), often: r => r.often == null ? 'none' : r.often.toFixed(2), perSite: r => r.sites === 0 ? 'No site' : r.perSite == null ? 'none' : fmt(Math.round(r.perSite)) };
-      const none = a.rows.filter(r => r.sites === 0 && (r.served || r.unique)), freq = a.rows.filter(r => r.frequent >= E.SET.smallCell).sort((x, y) => y.frequent / y.unique - x.frequent / x.unique), fm = freq.length ? freq[0].frequent / freq[0].unique : 1, hidden = a.rows.filter(r => r.frequent != null && r.frequent < E.SET.smallCell);
+      const none = a.rows.filter(r => r.sites === 0 && r.unique), freq = a.rows.filter(r => r.frequent >= E.SET.smallCell).sort((x, y) => y.frequent / y.unique - x.frequent / x.unique), fm = freq.length ? freq[0].frequent / freq[0].unique : 1, hidden = a.rows.filter(r => r.frequent != null && r.frequent < E.SET.smallCell);
       return `<h2>Montgomery County ZIP codes that stand out for need</h2><p>We line up the county’s ${a.rows.length} ZIP codes on each ticked signal, from lowest to highest, and average their places. Untick a signal to see how the order changes.</p>
       <div class="three">${top.map(r => `<div><b>${esc(r.zip)}</b>${esc(r.town)}<p>${[`${fmt(r.served)} people served`, r.often && `${r.often.toFixed(1)} visit days each`, r.sites != null && (r.sites ? plural(r.sites, 'partner site') : 'no partner site')].filter(Boolean).join(', ')}</p></div>`).join('')}</div>
       <div class="zips"><div class="h">ZIP code</div>${S.map(k => `<div class="h"><label title="${E.SIGNALS[k].help}"><input type="checkbox" id="s-${k}" data-signal="${k}" ${signals.includes(k) ? 'checked' : ''}>${E.SIGNALS[k].label}</label></div>`).join('')}<div class="h u">Different people</div>
-      ${a.rows.map(r => `<div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div>${S.map(k => `<div class="mb">${r.sites === 0 && k === 'perSite' ? '' : `<i style="width:${(60 * (r[k] || 0) / max[k]).toFixed(1)}%"></i>`}<span>${show[k](r)}</span></div>`).join('')}<div class="u">${r.unique == null ? 'none' : fmt(r.unique)}</div>`).join('')}</div>
+      ${a.rows.map(r => `<div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div>${S.map(k => `<div class="mb">${r.sites === 0 && k === 'perSite' ? '' : `<i style="width:${(60 * (r[k] || 0) / max[k]).toFixed(1)}%"></i>`}<span>${r.small && k !== 'served' ? 'under ' + E.SET.smallCell : show[k](r)}</span></div>`).join('')}<div class="u">${r.small ? 'under ' + E.SET.smallCell : r.unique == null ? (a.now ? 'no visits' : 'none') : fmt(r.unique)}</div>`).join('')}</div>
       <p style="margin-top:16px" class="dim">People served comes from form reports and can count someone more than once.${a.heldOut ? ` ${plural(a.heldOut, 'report')} still waiting for a decision ${a.heldOut === 1 ? 'is' : 'are'} left out, so the order may shift.` : ''}${a.noZip ? ` ${plural(a.noZip, 'report')} came without ZIP codes, mostly from Link2Feed.` : ''} A ZIP code can also look quiet because people there can’t reach a pantry.</p>
       ${none.length ? `<p class="note">No partner site on the list: ${none.map(r => `${esc(r.zip)} ${esc(r.town)}, where ${fmt(r.unique)} different people still visited a pantry somewhere`).join('; ')}.</p>` : ''}
       ${a.now ? `<div class="two"><section><h2>Where people come back most often</h2><p>Share of people who visited on ${E.SET.frequentDays} or more days in ${monthName(month)}.</p>${freq.map(r => `<div class="zips" style="grid-template-columns:120px minmax(0,1fr)"><div><span><b>${esc(r.zip)}</b> ${esc(r.town)}</span></div><div class="mb" style="flex-direction:row;align-items:center!important"><i style="width:${(45 * r.frequent / r.unique / fm).toFixed(1)}%"></i><span>${Math.round(100 * r.frequent / r.unique)}% (${r.frequent} people)</span></div></div>`).join('')}${hidden.length ? `<p class="dim" style="margin-top:12px">Not shown because fewer than ${E.SET.smallCell} people did: ${hidden.map(r => esc(r.zip)).join(', ')}. Groups that small could point to a person.</p>` : ''}</section>
       <section><h2>${fmt(a.now.people)} different people, ${fmt(a.now.records)} visit records</h2><p>Each random key is counted once for the month, under the ZIP code it gave most often. Two records on the same day count as one visit day.</p><table><tbody>
       <tr><td>Anonymous records, which can’t be counted once</td><td class="num">${fmt(a.now.anonymous)}</td></tr><tr><td>People with no ZIP code on any visit</td><td class="num">${fmt(a.now.noZip)}</td></tr><tr><td>Possible double entries: same person, day, partner and program</td><td class="num">${fmt(a.now.doubles)}</td></tr>${a.beyond ? `<tr><td>People living outside the county’s ZIP codes</td><td class="num">${fmt(a.beyond)}</td></tr>` : ''}</tbody></table><p class="dim" style="margin-top:12px">The visit file covers ${new Set(data.visits.map(v => v.partner_id)).size} partners, so these are not county totals.</p></section></div>` : need('visits', 'to count each person once')}`;
+    } },
+    activity: { tab: 'Who did what', n: () => log.length, html() {
+      if (!online) return '<h2>Who did what</h2><p class="note">This shows the shared log when the tool is run from the server and you are signed in. Here, decisions are saved only on this computer.</p>';
+      return `<h2>Who did what</h2><p>Every decision and next step, newest first, with who made it. The log is kept on the server and can’t be edited from the page.</p>${log.length ? `<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>Report</th><th>What</th><th>Value</th></tr></thead><tbody>${log.slice().reverse().map(l => `<tr><td>${esc(l.at.replace('T', ' ').slice(0, 16))}</td><td>${esc(l.by)}</td><td>${esc(l.report_id)}</td><td>${esc(l.what)}</td><td>${esc(l.value)}</td></tr>`).join('')}</tbody></table></div>` : '<p>Nothing yet.</p>'}`;
     } },
     send: { tab: 'Totals to send', html() {
       const t = E.totals(res, decisions()), nm = E.nextMonth(month), d = n => `${MON[+nm.slice(5) - 1].slice(0, 3)} ${n}`, z = Object.values(t.zip).reduce((a, b) => a + b, 0);
@@ -145,7 +172,7 @@
   const SAVE = {
     totals() { const t = E.totals(res, decisions()); save(`totals-${month}.csv`, [['measure', 'total'], ['reports_counted', t.counted], ['reports_waiting_for_decision', t.waiting.length], ['reports_missing', res.missing.length], ...E.COUNTS.map(f => [f, t.ready[f]])]); },
     zip() { const t = E.totals(res, decisions()), town = new Map(E.areaOf(data).map(z => [z.zip, z.town])); save(`people-by-zip-${month}.csv`, [['reporting_month', 'zip', 'town', 'people'], ...Object.keys(t.zip).sort().map(z => [month, z, town.get(z) || 'outside service area', t.zip[z]])]); },
-    flags() { save(`flags-${month}.csv`, [['report_id', 'partner_id', 'level', 'what', 'why', 'suggestion', 'decision'], ...res.reports.flatMap(r => r.flags.map(f => [r.id, r.partner, LEVEL[f.level], f.title, f.why, f.fix ? Object.entries(f.fix).map(([k, v]) => k === 'exclude' ? 'leave out' : `${k} = ${v}`).join('; ') : '', DONE[decided(r)] || 'open']))]); }
+    flags() { const s = r => saved[r.id] || {}; save(`flags-${month}.csv`, [['report_id', 'partner_id', 'level', 'what', 'why', 'suggestion', 'decision', 'decided_by', 'owner', 'next_step', 'due'], ...res.reports.flatMap(r => r.flags.map(f => [r.id, r.partner, LEVEL[f.level], f.title, f.why, f.fix ? Object.entries(f.fix).map(([k, v]) => k === 'exclude' ? 'leave out' : `${k} = ${v}`).join('; ') : '', DONE[decided(r)] || 'open', decided(r) ? s(r).by || '' : '', s(r).owner || '', s(r).next || '', s(r).due || '']))]); }
   };
 
   /* ---------- drawing ---------- */
@@ -178,12 +205,14 @@
     if (filter === 'all') { if (location.hash !== '#reports') history.replaceState(null, '', '#reports'); view(); $('list').innerHTML = card(r); } else { if (location.hash !== '#reports') history.replaceState(null, '', '#reports'); view(); }
     $('tabs').scrollIntoView({ block: 'start' });
   }
-  document.addEventListener('click', e => {
+  document.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     if (d.act === 'copydraft') copy($('draft').value);
+    else if (d.act === 'next') saveNext(d.id);
     else if (d.act) {
       const r = res.reports.find(x => x.id === d.id), again = decided(r) === d.act;
-      if (again) delete saved[r.id]; else saved[r.id] = { d: d.act, s: stamp(r) };
+      if (online) { if (!await post(r, { d: again ? null : d.act })) return; }
+      else if (again) delete saved[r.id]; else saved[r.id] = { d: d.act, s: stamp(r) };
       draft = d.act === 'ask' && !again ? r.id : null; remember(); const y = scrollY; frame(); view(); scrollTo(0, y);
       toast(again ? 'Decision undone' : d.act === 'ask' ? 'Message drafted. Copy it when it’s ready.' : `${r.partner}: ${DONE[d.act].toLowerCase()}. Undo it under “Decided”.`);
     }
@@ -198,5 +227,6 @@
     if (e.target.dataset.signal) { const k = e.target.dataset.signal, next = signals.includes(k) ? signals.filter(s => s !== k) : [...signals, k]; if (next.length) signals = next; else toast('Keep at least one signal ticked.'); view(); $('s-' + k).focus(); }
   });
   addEventListener('hashchange', view);
-  loadSample();
+  // Ask the server who is signed in and what has been decided. If there is no server, carry on from this computer.
+  fetch('/api/state').then(r => r.ok ? r.json() : null).then(s => { if (s) { online = true; me = s.me; roles = s.roles || []; saved = s.decisions || {}; log = s.log || []; } }).catch(() => {}).finally(loadSample);
 }

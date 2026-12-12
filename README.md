@@ -37,6 +37,8 @@ The Programs Manager at the Montgomery County Food Bank. Today they check about 
 2. Start the site: `node server/server.js`, then open http://localhost:3000.
 3. Remove someone with `node server/server.js remove-user maria`. They are signed out at once.
 
+Decisions and next steps are shared by everyone signed in. They are saved in `private/decisions.json` (ignored by Git), with a log of who changed what and when. The owner roles are set in `server/server.js` (`ROLES`) from the food bank's brief.
+
 ## What's real and what's faked
 
 **Works today:** everything listed above, on the sample files.
