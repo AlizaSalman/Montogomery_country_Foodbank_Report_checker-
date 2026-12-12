@@ -4,8 +4,7 @@ Team: foodiez
 Problem: Sensitive records, track A (monthly partner reports)
 Built at: Houston Claude Code Impact Lab, December 12, 2026
 
-Demo video: paste a link anyone can open
-Live link: optional, paste if you have one
+Demo video: [Watch the demo](https://drive.google.com/file/d/1LVwEitAWjRKvAEuygEq748xEHXE5sCxH/view?usp=sharing)
 
 In one line
 
@@ -27,6 +26,8 @@ Who hasn't reported. Compares what was owed with what came in, and drafts a remi
 Made-up numbers? Looks for counts copied from last month or another partner, last month's counts scaled by one percentage, too many round numbers, and one person per household where children are listed. A match is a reason to ask, not proof.
 Where help is needed. Ranks ZIP codes by people served, how often the same people come back, and people per partner site. Counts each random key once a month.
 Totals to send. Saves the totals, the ZIP file for Houston and the flag list as CSV.
+- **Reminders.** Follows the 8th, 10th and 15th deadlines and raises the urgency for late partners: an email at 3 days, a text at 1 week, and a prompt to call after 2 weeks. Staff send them; nothing goes out by itself.
+- **Charts, ZIP comparison and county map.** Charts show where help is needed, ZIP codes can be compared side by side, and a Montgomery County map marks the food bank. Partners show by name and ID.
 How Claude powers it
 
 Claude Code built this with us. It helped write the checking rules, the page, the login server and the tests, and it helped us test against the event's answer key.
@@ -81,14 +82,13 @@ The ranking only sees people who reached a pantry. It can't see need where nobod
 What we'd build next
 Compare each ZIP code with census figures on poverty and car access, to find need that visits don't show.
 Learn each partner's normal range once there are several months of reports.
-Team
+## Team
 
-Full names, up to five. LinkedIn is optional.
+- [Khadeeja Tapkirwala](https://www.linkedin.com/in/khadeeja-t/)
+- [Eesha Raj](https://www.linkedin.com/in/eesha-raj06/)
+- [Haya Elsaleh](https://www.linkedin.com/in/haya-elsaleh-a30301366/)
+- [Aliza Salman](https://www.linkedin.com/in/aliza-salman1233/)
 
-Full name, what you did, LinkedIn link
-Full name, what you did, LinkedIn link
-
-OK to share this project and video publicly: yes / no
 
 For whoever picks this up
 app/engine.js has the rules, app/app.js has the page and server/server.js has the login.
