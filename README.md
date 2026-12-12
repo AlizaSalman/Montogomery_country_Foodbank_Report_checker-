@@ -1,6 +1,6 @@
 # Partner report checker
 
-**Team:** _team name_
+**Team:** foodiez
 **Problem:** Sensitive records, track A (monthly partner reports)
 **Built at:** Houston Claude Code Impact Lab, December 12, 2026
 
